@@ -8,7 +8,9 @@ use soroban_sdk::testutils::Address as _;
 use soroban_sdk::Address;
 
 use crate::test_common::{Fixture, USDC};
-use crate::types::{Error, FeePolicy, WinnerSide, FEE_TIMELOCK_SECONDS, MAX_TOTAL_FEE_BPS, ORACLE_TIMELOCK_SECONDS};
+use crate::types::{
+    Error, FeePolicy, WinnerSide, FEE_TIMELOCK_SECONDS, MAX_TOTAL_FEE_BPS, ORACLE_TIMELOCK_SECONDS,
+};
 
 // ── The cap ──────────────────────────────────────────────────────────────────
 
@@ -104,7 +106,10 @@ fn the_timelock_blocks_early_execution() {
         .queue_fee_policy(&300, &200, &Some(f.platform.clone()));
 
     let queued = f.client().get_pending_fee_policy().unwrap();
-    assert_eq!(queued.executable_at, f.env.ledger().timestamp() + FEE_TIMELOCK_SECONDS);
+    assert_eq!(
+        queued.executable_at,
+        f.env.ledger().timestamp() + FEE_TIMELOCK_SECONDS
+    );
 
     // One second short.
     f.advance_by(FEE_TIMELOCK_SECONDS - 1);
@@ -177,23 +182,27 @@ fn a_stale_queued_policy_is_rejected_without_mutating_policy_or_balances() {
     let creator = f.user(100 * USDC);
     let challenger = f.user(100 * USDC);
     let claim_id = f.client().create_claim(&creator, &f.params(10 * USDC));
-    f.client().challenge_claim(&challenger, &claim_id, &(10 * USDC), &None);
+    f.client()
+        .challenge_claim(&challenger, &claim_id, &(10 * USDC), &None);
 
-    // This queue was approved against revision zero.
+    // initialize() starts the fee policy at revision 1, so this queue was
+    // approved against revision 1.
     f.client()
         .queue_fee_policy(&200, &0, &Some(f.platform.clone()));
 
     // Model another already-approved transition becoming active before the
     // old queued entry executes.
-    crate::storage::set_fee_policy(
-        &f.env,
-        &FeePolicy {
-            platform_fee_bps: 100,
-            agent_owner_fee_bps: 0,
-            platform_recipient: Some(f.platform.clone()),
-            revision: 1,
-        },
-    );
+    f.env.as_contract(&f.contract_id, || {
+        crate::storage::set_fee_policy(
+            &f.env,
+            &FeePolicy {
+                platform_fee_bps: 100,
+                agent_owner_fee_bps: 0,
+                platform_recipient: Some(f.platform.clone()),
+                revision: 2,
+            },
+        );
+    });
     f.advance_by(FEE_TIMELOCK_SECONDS);
 
     let policy_before = f.client().get_fee_policy();
@@ -496,11 +505,7 @@ fn cancelling_oracle_rotation_requires_owner_and_a_queue() {
     let f = Fixture::new(0, 0);
     let new_oracle = Address::generate(&f.env);
 
-    let err = f
-        .client()
-        .try_cancel_oracle()
-        .unwrap_err()
-        .unwrap();
+    let err = f.client().try_cancel_oracle().unwrap_err().unwrap();
     assert_eq!(err, Error::NothingQueued);
 
     f.client().queue_oracle(&new_oracle);

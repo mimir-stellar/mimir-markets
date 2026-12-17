@@ -11,11 +11,12 @@ use crate::fees;
 use crate::resolve;
 use crate::storage;
 use crate::types::{
-    Challenger, ChallengerPage, Claim, ClaimFeeView, ClaimPreflight, ContractLimits, CreateParams,
-    Error, FeePolicy, MarketConfig, PayoutQuote, PendingFeePolicy, PendingOracle, PlatformStats,
-    Verdict, WinnerSide, FEE_TIMELOCK_SECONDS, LIMITS_VERSION_V1, MAX_BATCH_SIZE, MAX_CHALLENGERS,
-    MAX_CLAIM_METADATA_BYTES, MAX_INVITE_KEY_BYTES, MAX_METADATA_BYTES, MAX_TOTAL_FEE_BPS,
-    ORACLE_TIMELOCK_SECONDS,
+    Challenger, ChallengerPage, Claim, ClaimFeeView, ClaimPreflight, ClaimStatement,
+    ContractLimits, CreateParams, Error, FeeClassLiability, FeeLiabilitySummary, FeePolicy,
+    FeePolicyCompatibility, FeeRecipientClass, MarketConfig, PayoutQuote, PendingFeePolicy,
+    PendingOracle, PlatformStats, Verdict, VersionedPayoutQuote, WinnerSide, FEE_TIMELOCK_SECONDS,
+    LIMITS_VERSION_V1, MAX_BATCH_SIZE, MAX_CHALLENGERS, MAX_CLAIM_METADATA_BYTES,
+    MAX_INVITE_KEY_BYTES, MAX_METADATA_BYTES, MAX_TOTAL_FEE_BPS, ORACLE_TIMELOCK_SECONDS,
 };
 
 #[contract]
@@ -110,7 +111,14 @@ impl MimirMarket {
         confidence: u32,
         evidence_hash: BytesN<32>,
     ) -> Result<(), Error> {
-        resolve::resolve_claim(&env, claim_id, winner_side, summary, confidence, evidence_hash)
+        resolve::resolve_claim(
+            &env,
+            claim_id,
+            winner_side,
+            summary,
+            confidence,
+            evidence_hash,
+        )
     }
 
     /// Versioned verdict entry point. Identical settlement semantics to
@@ -135,7 +143,6 @@ impl MimirMarket {
         )
     }
 
-    
     pub fn transition_deadline(env: Env, claim_id: u64) -> Result<(), Error> {
         claims::transition_deadline(&env, claim_id)
     }
@@ -314,10 +321,7 @@ impl MimirMarket {
     ///
     /// No migration is required: this is a new additive entry point that does
     /// not alter any existing storage key or function signature.
-    pub fn get_claims_batch(
-        env: Env,
-        ids: Vec<u64>,
-    ) -> Result<Vec<Option<Claim>>, Error> {
+    pub fn get_claims_batch(env: Env, ids: Vec<u64>) -> Result<Vec<Option<Claim>>, Error> {
         // Guard: reject over-sized requests before touching any persistent storage.
         if ids.len() > MAX_BATCH_SIZE {
             return Err(Error::BatchTooLarge);
@@ -489,10 +493,7 @@ impl MimirMarket {
         storage::withdrawable(&env, &who)
     }
 
-    pub fn get_withdrawable_batch(
-        env: Env,
-        addrs: Vec<Address>,
-    ) -> Result<Vec<i128>, Error> {
+    pub fn get_withdrawable_batch(env: Env, addrs: Vec<Address>) -> Result<Vec<i128>, Error> {
         storage::get_withdrawable_batch(&env, addrs)
     }
 

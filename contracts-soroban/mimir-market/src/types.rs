@@ -1,7 +1,7 @@
 //! Value types for the Mimir market. Mirrors the structs and enums of
 //! `contracts/MimirV2.sol`.
 
-use soroban_sdk::{contracterror, contracttype, Address, BytesN, String, Vec};
+use soroban_sdk::{contracterror, contracttype, Address, BytesN, String, Symbol, Vec};
 
 // ── Limits (mirror MimirV2.sol) ──────────────────────────────────────────────
 
@@ -336,15 +336,11 @@ pub struct Claim {
     /// How many challengers have pulled their settlement. The last one absorbs
     /// whatever `remaining_escrow` is left, so truncation dust is never stranded.
     pub challenger_claims: u32,
-    /// Monotonic revision of this claim, starting at 1 on creation. Mutations
-    /// that finalise a lifecycle transition bump it so a reviewer can detect a
-    /// stale view before submitting the next mutation.
-    pub revision: u32,
-    pub created_at: u64,
     /// Monotonic revision of this claim's stored state. Creation starts at 1
     /// and every successful lifecycle mutation increments it, so a reviewer can
     /// pin an expected revision before submitting a guarded change.
     pub revision: u32,
+    pub created_at: u64,
     pub evidence_hash: Option<BytesN<32>>,
     pub context_hash: BytesN<32>,
     pub market: MarketConfig,
@@ -627,6 +623,80 @@ pub struct PayoutPreview {
     pub is_complete: bool,
 }
 
+// ── Contract limits ──────────────────────────────────────────────────────────
+
+/// Version of the [`ContractLimits`] response shape.
+pub const LIMITS_VERSION_V1: u32 = 1;
+
+/// Bounded, versioned snapshot of the contract's resource and policy limits,
+/// so clients can read them instead of probing live calls for failures.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ContractLimits {
+    pub version: u32,
+    pub max_challengers: u32,
+    pub max_batch_size: u32,
+    pub max_invite_key_bytes: u32,
+    pub max_metadata_bytes: u32,
+    pub max_claim_metadata_bytes: u32,
+    pub max_total_fee_bps: u32,
+    pub fee_timelock_seconds: u64,
+    pub oracle_timelock_seconds: u64,
+}
+
+// ── Resolution expiration policy ─────────────────────────────────────────────
+
+/// Read-only descriptor of the currently approved oracle resolution and claim
+/// expiration policy enforced on chain.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ResolutionExpirationPolicy {
+    pub oracle_only_resolution: bool,
+    pub challenge_lock_seconds: u64,
+    pub oracle_timelock_seconds: u64,
+    pub resolution_expiry_seconds: u64,
+    pub open_claim_expiry_cancels: bool,
+    pub active_claim_auto_expires: bool,
+    pub verdict_version: u32,
+    pub max_confidence: u32,
+}
+
+// ── Fee policy compatibility ─────────────────────────────────────────────────
+
+/// Current schema version returned by `get_fee_policy_compatibility`.
+pub const FEE_POLICY_COMPAT_VERSION: u32 = 1;
+
+/// Hard upper bound on the number of field identifiers returned in
+/// `FeePolicyCompatibility::supported_fields`.
+pub const FEE_POLICY_COMPAT_MAX_FIELDS: u32 = 5;
+
+/// Rounding semantics applied by `fees::quote_fees` and `fees::apply_fees`.
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FeeRoundingMode {
+    FloorPerLegParticipantRemainder = 0,
+}
+
+/// Bounded fee-policy compatibility descriptor for generated clients.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FeePolicyCompatibility {
+    pub schema_version: u32,
+    pub supported_fields: Vec<Symbol>,
+    pub max_total_fee_bps: u32,
+    pub bps_divisor: i128,
+    pub fee_timelock_seconds: u64,
+    pub usdc_decimals: u32,
+    pub min_stake: i128,
+    pub rounding_mode: FeeRoundingMode,
+    pub profit_only: bool,
+    pub pull_based_payouts: bool,
+    pub exact_usdc_escrow: bool,
+    pub current_revision: u64,
+    pub current_total_fee_bps: u32,
+    pub has_pending_policy: bool,
+}
+
 // ── Errors ───────────────────────────────────────────────────────────────────
 
 #[contracterror]
@@ -703,6 +773,15 @@ pub enum Error {
     /// in). The write is refused so the contract never records an impossible
     /// state.
     ConservationViolation = 47,
+    /// The active fee-policy revision no longer matches the revision the
+    /// approved administrative change was queued against.
+    StaleFeePolicyRevision = 48,
     /// New claims, challenges and resolutions are blocked while paused.
-    Paused = 48,
+    Paused = 49,
+    /// The required payout rounding policy is unsupported. Use a supported
+    /// preview version before submitting a pull; no funds or state are changed.
+    UnsupportedRoundingPolicyVersion = 50,
+    /// `get_claim_history` was asked for more than `MAX_HISTORY_PAGE_SIZE`
+    /// transitions in one page.
+    HistoryPageTooLarge = 51,
 }

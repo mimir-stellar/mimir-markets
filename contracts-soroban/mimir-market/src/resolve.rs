@@ -26,8 +26,9 @@ use crate::events;
 use crate::fees;
 use crate::storage;
 use crate::types::{
-    Challenger, Claim, ClaimPreflight, ClaimState, Error, PayoutQuote, PreflightReason, Verdict,
-    WinnerSide,
+    Challenger, Claim, ClaimPreflight, ClaimState, Error, PayoutQuote, PreflightReason,
+    ResolutionExpirationPolicy, TransitionKind, Verdict, WinnerSide, CHALLENGE_LOCK_SECONDS,
+    MAX_CONFIDENCE, ORACLE_TIMELOCK_SECONDS, RESOLUTION_EXPIRY_SECONDS, VERDICT_VERSION_V1,
 };
 use crate::util;
 
@@ -163,13 +164,14 @@ pub fn resolve_claim_versioned(
         Err(PreflightReason::NotYetExpired) => return Err(Error::NotYetExpired),
         Err(PreflightReason::ClaimNotFound) => return Err(Error::ClaimNotFound),
     }
-    
+
     // Emit deadline reached event for active claims entering settlement window
     events::DeadlineReached {
         id: claim_id,
         deadline: claim.deadline,
         challenger_count: claim.challenger_count,
-        total_staked: claim.creator_stake
+        total_staked: claim
+            .creator_stake
             .checked_add(claim.total_challenger_stake)
             .ok_or(Error::Overflow)?,
     }
@@ -215,7 +217,10 @@ pub fn resolve_claim_versioned(
                 // challenger's profit, accumulated with the same formula at
                 // challenge time — so the unspent liability is known without
                 // walking the roster.
-                let refund = claim.creator_stake.checked_sub(claim.reserved_creator_liability).ok_or(Error::InsufficientCreatorLiquidity)?;
+                let refund = claim
+                    .creator_stake
+                    .checked_sub(claim.reserved_creator_liability)
+                    .ok_or(Error::InsufficientCreatorLiquidity)?;
                 if refund > 0 {
                     // Unspent liability returning to a LOSING creator is a
                     // partial refund of principal, not profit, so it carries no
@@ -238,7 +243,9 @@ pub fn resolve_claim_versioned(
         // stake would make the protocol the only winner of an ambiguous market.
         _ => {
             escrow::push_or_park(env, &usdc, &claim.creator, claim.creator_stake);
-            paid = paid.checked_add(claim.creator_stake).ok_or(Error::Overflow)?;
+            paid = paid
+                .checked_add(claim.creator_stake)
+                .ok_or(Error::Overflow)?;
             claim.remaining_escrow = claim.total_challenger_stake;
         }
     }
@@ -253,8 +260,10 @@ pub fn resolve_claim_versioned(
         return Err(Error::PayoutExceedsEscrow);
     }
 
-    let dust = inflow.checked_sub(committed).ok_or(Error::PayoutExceedsEscrow)?;
-    
+    let dust = inflow
+        .checked_sub(committed)
+        .ok_or(Error::PayoutExceedsEscrow)?;
+
     events::ClaimStateTransitioned {
         id: claim_id,
         from_state: ClaimState::Active as u32,
@@ -262,7 +271,7 @@ pub fn resolve_claim_versioned(
         timestamp: env.ledger().timestamp(),
     }
     .publish(env);
-    
+
     claim.revision = claim.revision.checked_add(1).ok_or(Error::Overflow)?;
     storage::set_claim(env, claim_id, &claim);
     claim_history::record(
@@ -329,10 +338,7 @@ pub fn get_verdict(env: &Env, claim_id: u64) -> Result<Verdict, Error> {
 // ── Per-challenger pull settlement ───────────────────────────────────────────
 
 /// Locate a challenger on the roster, returning their index and entry.
-fn find_challenger(
-    roster: &Vec<Challenger>,
-    who: &Address,
-) -> Option<(u32, Challenger)> {
+fn find_challenger(roster: &Vec<Challenger>, who: &Address) -> Option<(u32, Challenger)> {
     for (index, entry) in roster.iter().enumerate() {
         if entry.address == *who {
             return Some((index as u32, entry));
@@ -345,12 +351,7 @@ fn find_challenger(
 ///
 /// The last challenger to claim receives whatever is left in `remaining_escrow`
 /// rather than the formula result, so truncation dust is fully distributed.
-fn gross_for(
-    env: &Env,
-    claim: &Claim,
-    stake: i128,
-    is_last_claimant: bool,
-) -> Result<i128, Error> {
+fn gross_for(env: &Env, claim: &Claim, stake: i128, is_last_claimant: bool) -> Result<i128, Error> {
     if is_last_claimant {
         return Ok(claim.remaining_escrow);
     }
@@ -359,11 +360,8 @@ fn gross_for(
             if util::is_fixed_odds(env, &claim.market.odds_mode) {
                 fees::gross_payout(stake, claim.market.challenger_payout_bps)
             } else {
-                let share = fees::pool_share(
-                    stake,
-                    claim.creator_stake,
-                    claim.total_challenger_stake,
-                )?;
+                let share =
+                    fees::pool_share(stake, claim.creator_stake, claim.total_challenger_stake)?;
                 Ok(stake + share)
             }
         }
@@ -397,8 +395,7 @@ pub fn claim_challenger_payout(
     }
 
     let mut roster = storage::challengers(env, claim_id);
-    let (index, mut entry) =
-        find_challenger(&roster, &challenger).ok_or(Error::NotAChallenger)?;
+    let (index, mut entry) = find_challenger(&roster, &challenger).ok_or(Error::NotAChallenger)?;
     if entry.claimed {
         // Duplicate payout claim: this challenger has already pulled their
         // settlement. Fail closed with the explicit error instead of a silent

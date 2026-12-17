@@ -4,8 +4,12 @@ use soroban_sdk::{Address, Env};
 
 use crate::escrow;
 use crate::events;
+use crate::fees;
 use crate::storage;
-use crate::types::{Error, FeePolicy, PendingFeePolicy, PendingOracle, FEE_TIMELOCK_SECONDS, MAX_TOTAL_FEE_BPS, ORACLE_TIMELOCK_SECONDS};
+use crate::types::{
+    Error, FeePolicy, PendingFeePolicy, PendingOracle, FEE_TIMELOCK_SECONDS, MAX_TOTAL_FEE_BPS,
+    ORACLE_TIMELOCK_SECONDS,
+};
 
 /// Pause controls must never block withdrawals. This helper is the single
 /// source of truth for that invariant: any admin action that would gate a
