@@ -19,7 +19,6 @@ mod resolve;
 mod storage;
 mod types;
 mod util;
-mod contract;
 
 pub use contract::{MimirMarket, MimirMarketClient};
 pub use types::*;
@@ -56,3 +55,7 @@ mod test_batch_read;
 mod test_batch_get_claims;
 #[cfg(test)]
 mod test_rematch_status;
+#[cfg(test)]
+mod test_resolution_expiration_policy;
+#[cfg(test)]
+mod test_creator_index;

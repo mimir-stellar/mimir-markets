@@ -26,8 +26,9 @@ use crate::events;
 use crate::fees;
 use crate::storage;
 use crate::types::{
-    Challenger, Claim, ClaimPreflight, ClaimState, Error, PayoutQuote, PreflightReason, Verdict,
-    WinnerSide,
+    Challenger, Claim, ClaimPreflight, ClaimState, Error, PayoutQuote, PreflightReason,
+    ResolutionExpirationPolicy, TransitionKind, Verdict, WinnerSide, CHALLENGE_LOCK_SECONDS,
+    MAX_CONFIDENCE, ORACLE_TIMELOCK_SECONDS, RESOLUTION_EXPIRY_SECONDS, VERDICT_VERSION_V1,
 };
 use crate::util;
 
@@ -524,7 +525,8 @@ pub fn claim_fees(env: &Env, who: Address) -> Result<i128, Error> {
     storage::clear_accrued_fees(env, &who); // effects before interaction
     storage::add_claimed_fees(env, &who, amount);
     storage::add_lifetime_fees_claimed(env, amount);
-    storage::add_claimed_fees(env, &who, amount);
+    storage::add_platform_fees_claimed(env, plat_part);
+    storage::add_agent_owner_fees_claimed(env, owner_part);
     let usdc = storage::usdc(env)?;
     escrow::push(env, &usdc, &who, amount);
     events::FeeClaimed {

@@ -1,15 +1,17 @@
 //! Market lifecycle: create, deposit, withdraw, resolve, claim.
 
-use soroban_sdk::{Address, BytesN, Env, String};
+use soroban_sdk::{Address, Env, String, Vec};
 
 use crate::escrow;
 use crate::events;
 use crate::storage;
 use crate::types::{
-    ClaimResult, Error, Market, PendingFeeRecipient, PendingOracle, SettlementReadiness,
-    BPS_DIVISOR, FEE_RECIPIENT_TIMELOCK_SECONDS, MAX_DURATION, MAX_FEE_BPS,
-    MAX_PARTICIPANTS_PER_SIDE, MAX_QUESTION_BYTES, MAX_SQUAD_MEMBERS, MIN_DURATION,
-    ORACLE_TIMELOCK_SECONDS, RESULT_CANCELLED, SIDE_A, SIDE_B,
+    ClaimResult, EntitlementPage, Error, Market, MigrationCompatibilityReport,
+    ParticipantEntitlement, PendingFeeRecipient, PendingOracle, PoolMigrationState,
+    SettlementReadiness, BPS_DIVISOR, FEE_RECIPIENT_TIMELOCK_SECONDS, MAX_DURATION,
+    MAX_ENTITLEMENT_PAGE, MAX_FEE_BPS, MAX_PARTICIPANTS_PER_SIDE, MAX_QUESTION_BYTES,
+    MAX_SQUAD_MEMBERS, MIGRATION_REPORT_VERSION, MIN_DURATION, ORACLE_TIMELOCK_SECONDS,
+    RESULT_CANCELLED, SETTLEMENT_MANIFEST_VERSION, SIDE_A, SIDE_B,
 };
 
 /// The fee on one winning claim: `floor(profit * fee_bps / BPS_DIVISOR)`.
@@ -547,7 +549,10 @@ pub fn cancel_market(env: &Env, market_id: u64) -> Result<(), Error> {
 /// pay. Returns [`Error::AlreadyResolved`] if the
 /// market is settled and [`Error::MarketClosed`] once the deadline has passed,
 /// mirroring `cancel_market`'s own gating.
-pub fn preview_cancel_market(env: &Env, market_id: u64) -> Result<CancelPreview, Error> {
+pub fn preview_cancel_market(
+    env: &Env,
+    market_id: u64,
+) -> Result<(ClaimResult, ClaimResult), Error> {
     let market = storage::get_market(env, market_id)?;
 
     if market.resolved {
@@ -557,10 +562,18 @@ pub fn preview_cancel_market(env: &Env, market_id: u64) -> Result<CancelPreview,
         return Err(Error::MarketClosed);
     }
 
-    Ok(CancelPreview {
-        refund_a: market.pool_a,
-        refund_b: market.pool_b,
-    })
+    Ok((
+        ClaimResult {
+            gross: market.pool_a,
+            fee: 0,
+            net: market.pool_a,
+        },
+        ClaimResult {
+            gross: market.pool_b,
+            fee: 0,
+            net: market.pool_b,
+        },
+    ))
 }
 
 pub fn claim(
@@ -806,96 +819,6 @@ pub fn preview_claim_state(
     Ok(ClaimState::Claimable)
 }
 
-/// Pause or unpause new market creation and deposits.
-///
-/// The fee recipient is the pool's operations authority. Pause never gates
-/// withdrawals, claims or parked-payout retries: captors must always be able
-/// to exit, so `withdraw_before_deadline`, `claim`, `claim_parked_payout` and
-/// `claim_fees` never consult the flag.
-pub fn set_paused(env: &Env, paused: bool) -> Result<(), Error> {
-    storage::fee_recipient(env)?.require_auth();
-    storage::set_paused(env, paused);
-    Ok(())
-}
-
-/// Queue a fee-recipient rotation. The current fee recipient must authorize.
-/// The change is delayed so participants have notice before fee custody moves.
-pub fn queue_fee_recipient(env: &Env, new_recipient: Address) -> Result<(), Error> {
-    storage::fee_recipient(env)?.require_auth();
-    let executable_at = env
-        .ledger()
-        .timestamp()
-        .checked_add(FEE_RECIPIENT_TIMELOCK_SECONDS)
-        .ok_or(Error::Overflow)?;
-
-    storage::set_pending_fee_recipient(
-        env,
-        &PendingFeeRecipient {
-            next: new_recipient,
-            executable_at,
-        },
-    );
-    Ok(())
-}
-
-pub fn cancel_fee_recipient(env: &Env) -> Result<(), Error> {
-    storage::fee_recipient(env)?.require_auth();
-    if storage::pending_fee_recipient(env).is_none() {
-        return Err(Error::NoFeeRecipientQueued);
-    }
-    storage::clear_pending_fee_recipient(env);
-    Ok(())
-}
-
-/// Permissionless once the timelock has elapsed. Accrued but unclaimed fees
-/// follow the recipient address, so they pay the new recipient after rotation.
-pub fn execute_fee_recipient(env: &Env) -> Result<(), Error> {
-    let queued = storage::pending_fee_recipient(env).ok_or(Error::NoFeeRecipientQueued)?;
-    if env.ledger().timestamp() < queued.executable_at {
-        return Err(Error::Timelocked);
-    }
-    storage::set_fee_recipient(env, &queued.next);
-    storage::clear_pending_fee_recipient(env);
-    Ok(())
-}
-
-/// Versioned digest binding a resolved market's settlement state, so an
-/// off-chain manifest can be checked against the authoritative on-chain state.
-pub fn settlement_manifest(env: &Env, market_id: u64) -> Result<(u32, BytesN<32>), Error> {
-    let market = storage::get_market(env, market_id)?;
-    if !market.resolved {
-        return Err(Error::NotClaimable);
-    }
-    Ok((
-        SETTLEMENT_MANIFEST_VERSION,
-        settlement_manifest_digest(env, market_id, &market),
-    ))
-}
-
-/// Read-only settlement readiness. Never mutates state.
-pub fn settlement_readiness(env: &Env, market_id: u64) -> Result<SettlementReadiness, Error> {
-    let market = storage::get_market(env, market_id)?;
-    let now = env.ledger().timestamp();
-    Ok(SettlementReadiness {
-        resolved: market.resolved,
-        oracle_ready: market.resolved || now >= market.deadline,
-        withdrawal_open: !market.resolved && now < market.deadline,
-        remaining_escrow: market.remaining_escrow,
-    })
-}
-
-/// Read-only settlement readiness. Never mutates state.
-pub fn settlement_readiness(env: &Env, market_id: u64) -> Result<SettlementReadiness, Error> {
-    let market = storage::get_market(env, market_id)?;
-    let now = env.ledger().timestamp();
-    Ok(SettlementReadiness {
-        resolved: market.resolved,
-        oracle_ready: market.resolved || now >= market.deadline,
-        withdrawal_open: !market.resolved && now < market.deadline,
-        remaining_escrow: market.remaining_escrow,
-    })
-}
-
 /// One participant's entitlement, read without performing any payment.
 ///
 /// The amounts come from [`preview_claim`], so a record and the payout it
@@ -919,6 +842,92 @@ fn entitlement(
         fee: preview.fee,
         net: preview.net,
         claimed,
+    })
+}
+
+/// Paginated, read-only window into a market's participant entitlements.
+/// Roster order is SIDE_A participants then SIDE_B, each in deposit order.
+pub fn entitlements_page(
+    env: &Env,
+    market_id: u64,
+    offset: u32,
+    limit: u32,
+) -> Result<EntitlementPage, Error> {
+    if limit > MAX_ENTITLEMENT_PAGE {
+        return Err(Error::PageTooLarge);
+    }
+    let _market = storage::get_market(env, market_id)?;
+    let roster_a = storage::participants(env, market_id, SIDE_A);
+    let roster_b = storage::participants(env, market_id, SIDE_B);
+    let total = roster_a.len() + roster_b.len();
+    let start = offset.min(total);
+    let remaining = total - start;
+    let take = if limit == 0 { remaining } else { limit.min(remaining) };
+    let mut items = Vec::new(env);
+    let end = start + take;
+    let mut index = start;
+    while index < end {
+        let (side, local) = if index < roster_a.len() {
+            (SIDE_A, index)
+        } else {
+            (SIDE_B, index - roster_a.len())
+        };
+        let who = if side == SIDE_A {
+            roster_a.get(local).unwrap()
+        } else {
+            roster_b.get(local).unwrap()
+        };
+        items.push_back(entitlement(env, market_id, side, &who)?);
+        index += 1;
+    }
+    Ok(EntitlementPage {
+        items,
+        offset: start,
+        total,
+    })
+}
+
+/// Read-only migration compatibility report for a live squad pool.
+pub fn migration_compatibility_report(
+    env: &Env,
+    market_id: u64,
+) -> Result<MigrationCompatibilityReport, Error> {
+    let market = storage::get_market(env, market_id)?;
+    let total = market
+        .pool_a
+        .checked_add(market.pool_b)
+        .ok_or(Error::Overflow)?;
+    let outstanding = if market.resolved {
+        market.remaining_escrow
+    } else {
+        total
+    };
+    let state = if !market.resolved {
+        PoolMigrationState::Unresolved
+    } else if market.remaining_escrow == 0 {
+        PoolMigrationState::Settled
+    } else if market.result == RESULT_CANCELLED {
+        PoolMigrationState::Cancelled
+    } else {
+        PoolMigrationState::PartiallyClaimed
+    };
+    let compatible = outstanding >= 0
+        && outstanding <= total
+        && market.pool_a >= 0
+        && market.pool_b >= 0
+        && market.remaining_escrow >= 0;
+    Ok(MigrationCompatibilityReport {
+        version: MIGRATION_REPORT_VERSION,
+        market_id,
+        state,
+        resolved: market.resolved,
+        result: market.result,
+        outstanding_user_liability: outstanding,
+        remaining_escrow: market.remaining_escrow,
+        pool_a: market.pool_a,
+        pool_b: market.pool_b,
+        winner_claims: market.winner_claims,
+        compatible,
     })
 }
 

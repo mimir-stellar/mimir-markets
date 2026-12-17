@@ -6,8 +6,8 @@
 use soroban_sdk::{contracttype, Address, Env, Vec};
 
 use crate::types::{
-    Challenger, ChallengerPage, Claim, Error, FeePolicy, FeeRecipientClass, PendingFeePolicy,
-    PendingOracle, RematchStatus, Verdict,
+    Challenger, ChallengerPage, Claim, ClaimHistoryHead, ClaimTransition, Error, FeePolicy,
+    FeeRecipientClass, PendingFeePolicy, PendingOracle, RematchStatus, Verdict,
 };
 
 /// Maximum number of addresses accepted by [`get_withdrawable_batch`].
@@ -64,6 +64,8 @@ pub enum DataKey {
     Withdrawable(Address),
     /// Accrued, unclaimed fees. Always pulled, never pushed.
     Accrued(Address),
+    /// Accrued fees partitioned by recipient class for liability reporting.
+    AccruedClass(Address, FeeRecipientClass),
     /// Lifetime fees already withdrawn by one recipient.
     ClaimedFees(Address),
     /// Rematch parent link validation cache: (parent_id, child_id) -> RematchStatus
@@ -622,6 +624,29 @@ pub fn clear_accrued_fees(env: &Env, who: &Address) {
     set_address_i128(env, DataKey::Accrued(who.clone()), 0);
 }
 
+pub fn accrued_class_fees(env: &Env, who: &Address, recipient_class: FeeRecipientClass) -> i128 {
+    address_i128(env, DataKey::AccruedClass(who.clone(), recipient_class))
+}
+
+pub fn add_accrued_class_fees(
+    env: &Env,
+    who: &Address,
+    recipient_class: FeeRecipientClass,
+    delta: i128,
+) {
+    let key = DataKey::AccruedClass(who.clone(), recipient_class);
+    let next = address_i128(env, key.clone()) + delta;
+    set_address_i128(env, key, next);
+}
+
+pub fn clear_accrued_class_fees(env: &Env, who: &Address) -> (i128, i128) {
+    let platform = accrued_class_fees(env, who, FeeRecipientClass::Platform);
+    let owner = accrued_class_fees(env, who, FeeRecipientClass::AgentOwner);
+    set_address_i128(env, DataKey::AccruedClass(who.clone(), FeeRecipientClass::Platform), 0);
+    set_address_i128(env, DataKey::AccruedClass(who.clone(), FeeRecipientClass::AgentOwner), 0);
+    (platform, owner)
+}
+
 /// Lifetime fees already withdrawn by `who`, so a fee account can report
 /// `outstanding = accrued - claimed` without losing the distinction between
 /// never accrued and fully claimed.
@@ -642,6 +667,46 @@ pub fn add_claimed_fees(env: &Env, who: &Address, delta: i128) {
 #[allow(dead_code)]
 pub fn accrued_fees_unpaused(env: &Env, who: &Address) -> i128 {
     accrued_fees(env, who)
+}
+
+// ── Claim history ────────────────────────────────────────────────────────────
+
+pub fn claim_history_head(env: &Env, claim_id: u64) -> Option<ClaimHistoryHead> {
+    let key = DataKey::ClaimHistoryHead(claim_id);
+    let head: Option<ClaimHistoryHead> = env.storage().persistent().get(&key);
+    if head.is_some() {
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, BUMP_THRESHOLD, BUMP_EXTEND);
+    }
+    head
+}
+
+pub fn set_claim_history_head(env: &Env, claim_id: u64, head: &ClaimHistoryHead) {
+    let key = DataKey::ClaimHistoryHead(claim_id);
+    env.storage().persistent().set(&key, head);
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, BUMP_THRESHOLD, BUMP_EXTEND);
+}
+
+pub fn claim_history_entry(env: &Env, claim_id: u64, seq: u32) -> Option<ClaimTransition> {
+    let key = DataKey::ClaimHistoryEntry(claim_id, seq);
+    let entry: Option<ClaimTransition> = env.storage().persistent().get(&key);
+    if entry.is_some() {
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, BUMP_THRESHOLD, BUMP_EXTEND);
+    }
+    entry
+}
+
+pub fn set_claim_history_entry(env: &Env, entry: &ClaimTransition) {
+    let key = DataKey::ClaimHistoryEntry(entry.claim_id, entry.seq);
+    env.storage().persistent().set(&key, entry);
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, BUMP_THRESHOLD, BUMP_EXTEND);
 }
 
 // ── Rematch Parent Link Validation ───────────────────────────────────────────

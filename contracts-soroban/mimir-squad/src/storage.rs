@@ -1,6 +1,6 @@
 //! Storage keys and typed accessors.
 
-use soroban_sdk::{contracttype, Address, Env, Vec};
+use soroban_sdk::{contracttype, Address, Env, String, Vec};
 
 use crate::types::{Error, Market, PendingFeeRecipient, PendingOracle};
 
