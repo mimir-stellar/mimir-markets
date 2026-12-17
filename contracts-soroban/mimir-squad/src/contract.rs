@@ -7,8 +7,8 @@ use crate::escrow;
 use crate::pool;
 use crate::storage;
 use crate::types::{
-    ClaimResult, Error, Market, MigrationCompatibilityReport, PendingOracle, SettlementReadiness,
-    SquadLimits, MAX_BATCH_SIZE, MAX_DURATION, MAX_FEE_BPS, MAX_QUESTION_BYTES, MIN_DURATION,
+    ClaimResult, EntitlementPage, Error, Market, MigrationCompatibilityReport, PendingOracle,
+    SettlementReadiness, SquadLimits, MAX_BATCH_SIZE, MAX_DURATION, MAX_FEE_BPS, MAX_QUESTION_BYTES, MIN_DURATION,
 };
 
 /// Storage schema version exposed to indexers. Bump only with a migration.

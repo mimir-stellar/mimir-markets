@@ -77,6 +77,15 @@ pub const RESOLUTION_EXPIRY_SECONDS: u64 = 0;
 /// Maximum valid oracle confidence score accepted by `resolve_claim` (0..=100).
 pub const MAX_CONFIDENCE: u32 = 100;
 
+/// Schema version of the contract limits descriptor.
+pub const LIMITS_VERSION_V1: u32 = 1;
+
+/// Schema version of the fee-policy compatibility descriptor.
+pub const FEE_POLICY_COMPAT_VERSION: u32 = 1;
+
+/// Number of supported policy fields advertised by the compatibility query.
+pub const FEE_POLICY_COMPAT_MAX_FIELDS: u32 = 5;
+
 /// Upper bound on the byte length of an invite key.
 ///
 /// DEVIATION FROM SOLIDITY: `keccak256(bytes(inviteKey))` accepted any length.
@@ -341,10 +350,6 @@ pub struct Claim {
     /// stale view before submitting the next mutation.
     pub revision: u32,
     pub created_at: u64,
-    /// Monotonic revision of this claim's stored state. Creation starts at 1
-    /// and every successful lifecycle mutation increments it, so a reviewer can
-    /// pin an expected revision before submitting a guarded change.
-    pub revision: u32,
     pub evidence_hash: Option<BytesN<32>>,
     pub context_hash: BytesN<32>,
     pub market: MarketConfig,
@@ -627,6 +632,75 @@ pub struct PayoutPreview {
     pub is_complete: bool,
 }
 
+// ── Descriptors ──────────────────────────────────────────────────────────────
+
+/// Versioned snapshot of the contract's resource limits, so clients can size
+/// batch and pagination requests without probing live failures.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ContractLimits {
+    pub version: u32,
+    pub max_challengers: u32,
+    pub max_batch_size: u32,
+    pub max_invite_key_bytes: u32,
+    pub max_metadata_bytes: u32,
+    pub max_claim_metadata_bytes: u32,
+    pub max_total_fee_bps: u32,
+    pub fee_timelock_seconds: u64,
+    pub oracle_timelock_seconds: u64,
+}
+
+/// Oracle resolution and claim expiration policy descriptor.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ResolutionExpirationPolicy {
+    pub oracle_only_resolution: bool,
+    pub challenge_lock_seconds: u64,
+    pub oracle_timelock_seconds: u64,
+    pub resolution_expiry_seconds: u64,
+    pub open_claim_expiry_cancels: bool,
+    pub active_claim_auto_expires: bool,
+    pub verdict_version: u32,
+    pub max_confidence: u32,
+}
+
+/// Fee rounding mode advertised to generated clients.
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum FeeRoundingMode {
+    FloorPerLegParticipantRemainder = 1,
+}
+
+/// Bounded fee-policy compatibility descriptor.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FeePolicyCompatibility {
+    pub schema_version: u32,
+    pub supported_fields: Vec<soroban_sdk::Symbol>,
+    pub max_total_fee_bps: u32,
+    pub bps_divisor: i128,
+    pub fee_timelock_seconds: u64,
+    pub usdc_decimals: u32,
+    pub min_stake: i128,
+    pub rounding_mode: FeeRoundingMode,
+    pub profit_only: bool,
+    pub pull_based_payouts: bool,
+    pub exact_usdc_escrow: bool,
+    pub current_revision: u64,
+    pub current_total_fee_bps: u32,
+    pub has_pending_policy: bool,
+}
+
+/// Accrued / claimed / outstanding fee values for one recipient.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FeeBalance {
+    pub accrued: i128,
+    pub claimed: i128,
+    pub outstanding: i128,
+}
+
 // ── Errors ───────────────────────────────────────────────────────────────────
 
 #[contracterror]
@@ -705,4 +779,10 @@ pub enum Error {
     ConservationViolation = 47,
     /// New claims, challenges and resolutions are blocked while paused.
     Paused = 48,
+    /// A queued fee-policy change was computed against a superseded revision.
+    StaleFeePolicyRevision = 49,
+    /// A caller required a payout rounding policy version this contract does not support.
+    UnsupportedRoundingPolicyVersion = 50,
+    /// A claim-history page request exceeded `MAX_HISTORY_PAGE_SIZE`.
+    HistoryPageTooLarge = 51,
 }

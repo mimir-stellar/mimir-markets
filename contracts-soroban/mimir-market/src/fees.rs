@@ -1,12 +1,14 @@
 //! Payout arithmetic. The mirror of this lives in `lib/fees.ts`.
 
-use soroban_sdk::{Env, Symbol, Vec};
+use soroban_sdk::{Address, Env, Symbol, Vec};
 
 use crate::escrow;
 use crate::events;
 use crate::storage;
 use crate::types::{
-    Error, FeeClassLiability, FeeLiabilitySummary, FeeRecipientClass, FeeSnapshot, BPS_DIVISOR,
+    Error, FeeBalance, FeeClassLiability, FeeLiabilitySummary, FeePolicyCompatibility,
+    FeeRecipientClass, FeeRoundingMode, FeeSnapshot, BPS_DIVISOR, FEE_POLICY_COMPAT_MAX_FIELDS,
+    FEE_POLICY_COMPAT_VERSION, FEE_TIMELOCK_SECONDS, MAX_TOTAL_FEE_BPS, MIN_STAKE, USDC_DECIMALS,
 };
 
 /// Version 1: truncate gross pool/fixed-odds payouts and each profit-fee leg;
@@ -288,5 +290,36 @@ pub fn fee_liability_by_class(
         accrued,
         claimed,
         collectible,
+    })
+}
+
+/// Bounded read-only fee-policy compatibility descriptor for generated clients.
+pub fn fee_policy_compatibility(env: &Env) -> Result<FeePolicyCompatibility, Error> {
+    if !storage::is_initialized(env) {
+        return Err(Error::NotInitialized);
+    }
+    let policy = storage::fee_policy(env)?;
+    let mut supported_fields = Vec::new(env);
+    supported_fields.push_back(Symbol::new(env, "platform_fee_bps"));
+    supported_fields.push_back(Symbol::new(env, "agent_owner_fee_bps"));
+    supported_fields.push_back(Symbol::new(env, "platform_recipient"));
+    supported_fields.push_back(Symbol::new(env, "agent_owner_recipient"));
+    supported_fields.push_back(Symbol::new(env, "revision"));
+    debug_assert_eq!(supported_fields.len(), FEE_POLICY_COMPAT_MAX_FIELDS);
+    Ok(FeePolicyCompatibility {
+        schema_version: FEE_POLICY_COMPAT_VERSION,
+        supported_fields,
+        max_total_fee_bps: MAX_TOTAL_FEE_BPS,
+        bps_divisor: BPS_DIVISOR,
+        fee_timelock_seconds: FEE_TIMELOCK_SECONDS,
+        usdc_decimals: USDC_DECIMALS,
+        min_stake: MIN_STAKE,
+        rounding_mode: FeeRoundingMode::FloorPerLegParticipantRemainder,
+        profit_only: true,
+        pull_based_payouts: true,
+        exact_usdc_escrow: true,
+        current_revision: policy.revision,
+        current_total_fee_bps: policy.platform_fee_bps + policy.agent_owner_fee_bps,
+        has_pending_policy: storage::pending_fee_policy(env).is_some(),
     })
 }

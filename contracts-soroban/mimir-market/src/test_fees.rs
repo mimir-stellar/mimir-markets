@@ -184,16 +184,19 @@ fn a_stale_queued_policy_is_rejected_without_mutating_policy_or_balances() {
         .queue_fee_policy(&200, &0, &Some(f.platform.clone()));
 
     // Model another already-approved transition becoming active before the
-    // old queued entry executes.
-    crate::storage::set_fee_policy(
-        &f.env,
-        &FeePolicy {
-            platform_fee_bps: 100,
-            agent_owner_fee_bps: 0,
-            platform_recipient: Some(f.platform.clone()),
-            revision: 1,
-        },
-    );
+    // old queued entry executes. The queued entry was approved against the
+    // initial revision 1, so moving the active revision to 2 makes it stale.
+    f.env.as_contract(&f.contract_id, || {
+        crate::storage::set_fee_policy(
+            &f.env,
+            &FeePolicy {
+                platform_fee_bps: 100,
+                agent_owner_fee_bps: 0,
+                platform_recipient: Some(f.platform.clone()),
+                revision: 2,
+            },
+        );
+    });
     f.advance_by(FEE_TIMELOCK_SECONDS);
 
     let policy_before = f.client().get_fee_policy();

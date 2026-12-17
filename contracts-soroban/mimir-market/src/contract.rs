@@ -11,9 +11,11 @@ use crate::fees;
 use crate::resolve;
 use crate::storage;
 use crate::types::{
-    Challenger, ChallengerPage, Claim, ClaimFeeView, ClaimPreflight, ContractLimits, CreateParams,
-    Error, FeePolicy, MarketConfig, PayoutQuote, PendingFeePolicy, PendingOracle, PlatformStats,
-    Verdict, WinnerSide, FEE_TIMELOCK_SECONDS, LIMITS_VERSION_V1, MAX_BATCH_SIZE, MAX_CHALLENGERS,
+    Challenger, ChallengerPage, Claim, ClaimFeeView, ClaimPreflight, ClaimStatement,
+    ContractLimits, CreateParams, Error, FeeClassLiability, FeeLiabilitySummary, FeePolicy,
+    FeePolicyCompatibility, FeeRecipientClass, MarketConfig, PayoutQuote, PendingFeePolicy,
+    PendingOracle, PlatformStats, ResolutionExpirationPolicy, Verdict, VersionedPayoutQuote,
+    WinnerSide, FEE_TIMELOCK_SECONDS, LIMITS_VERSION_V1, MAX_BATCH_SIZE, MAX_CHALLENGERS,
     MAX_CLAIM_METADATA_BYTES, MAX_INVITE_KEY_BYTES, MAX_METADATA_BYTES, MAX_TOTAL_FEE_BPS,
     ORACLE_TIMELOCK_SECONDS,
 };
@@ -334,6 +336,12 @@ impl MimirMarket {
             results.push_back(storage::get_claim_opt(&env, id));
         }
         Ok(results)
+    }
+
+    /// Approved oracle resolution and claim expiration policy descriptor.
+    pub fn get_resolution_expiration_policy(env: Env) -> ResolutionExpirationPolicy {
+        let _ = env;
+        resolve::resolution_expiration_policy()
     }
 
     /// Versioned snapshot of the contract's resource limits, so clients can size

@@ -63,6 +63,9 @@ pub const MIN_SUPPORTED_SCHEMA_VERSION: u32 = 1;
 /// A queued fee-recipient rotation cannot take effect before this much time passes.
 pub const FEE_RECIPIENT_TIMELOCK_SECONDS: u64 = 172_800; // 2 days
 
+/// Version tag for the squad migration compatibility report.
+pub const MIGRATION_REPORT_VERSION: u32 = 1;
+
 // ── Storage shapes ───────────────────────────────────────────────────────────
 
 /// A queued oracle rotation, executable once `executable_at` has passed.
@@ -157,6 +160,65 @@ pub enum ClaimStatus {
     AlreadyClaimed,
 }
 
+
+/// One participant's entitlement, read without performing any payment.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ParticipantEntitlement {
+    pub participant: Address,
+    pub side: u32,
+    pub principal: i128,
+    pub gross: i128,
+    pub fee: i128,
+    pub net: i128,
+    pub claimed: bool,
+}
+
+/// A bounded page of participant entitlements for one market.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EntitlementPage {
+    pub items: Vec<ParticipantEntitlement>,
+    pub offset: u32,
+    pub total: u32,
+}
+
+/// Lifecycle class of a live pool for migration compatibility reporting.
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum PoolMigrationState {
+    Unresolved = 0,
+    Cancelled = 1,
+    PartiallyClaimed = 2,
+    Settled = 3,
+}
+
+/// Read-only migration compatibility report for a live squad pool.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MigrationCompatibilityReport {
+    pub version: u32,
+    pub market_id: u64,
+    pub state: PoolMigrationState,
+    pub resolved: bool,
+    pub result: u32,
+    pub outstanding_user_liability: i128,
+    pub remaining_escrow: i128,
+    pub pool_a: i128,
+    pub pool_b: i128,
+    pub winner_claims: u32,
+    pub compatible: bool,
+}
+
+/// Preview of the refunds a market cancellation would create.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CancelPreview {
+    pub refund_a: i128,
+    pub refund_b: i128,
+}
+
 // ── Errors ───────────────────────────────────────────────────────────────────
 
 #[contracterror]
@@ -220,4 +282,6 @@ pub enum Error {
     ManifestDigestMismatch = 36,
     /// New market creation or deposits are blocked while the pool is paused.
     Paused = 37,
+    /// A requested entitlement page exceeded `MAX_ENTITLEMENT_PAGE`.
+    PageTooLarge = 38,
 }
