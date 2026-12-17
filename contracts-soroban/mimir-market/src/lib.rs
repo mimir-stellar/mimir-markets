@@ -54,4 +54,6 @@ mod test_rematch_status;
 #[cfg(test)]
 mod test_settlement;
 #[cfg(test)]
+mod test_statement;
+#[cfg(test)]
 mod test_verdict;

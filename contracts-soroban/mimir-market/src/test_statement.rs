@@ -17,6 +17,11 @@ fn statement_exports_digest_inputs_and_alias_views_agree() {
 
     let id = f.client().create_claim(&creator, &params);
     let statement = f.client().get_claim_statement(&id);
+    assert_eq!(
+        statement,
+        f.client().get_claim_statement(&id),
+        "repeated reads must return the same canonical statement"
+    );
 
     assert_eq!(statement.question, params.question);
     assert_eq!(statement.source_commitment, params.context_hash);
@@ -143,4 +148,30 @@ fn unknown_claim_statement_fails_with_claim_not_found() {
         .unwrap_err()
         .unwrap();
     assert_eq!(err, Error::ClaimNotFound);
+
+    let err = f
+        .client()
+        .try_export_claim_statement(&999)
+        .unwrap_err()
+        .unwrap();
+    assert_eq!(err, Error::ClaimNotFound);
+}
+
+#[test]
+fn statement_with_max_length_question_round_trips() {
+    let f = Fixture::new(0, 0);
+    let creator = f.user(100 * USDC);
+    let mut params = f.params(10 * USDC);
+    // 512 bytes is the per-field metadata bound (MAX_METADATA_BYTES).
+    params.question = f.str(&"q".repeat(512));
+    params.creator_position = f.str("");
+    params.counter_position = f.str("");
+    params.resolution_url = f.str("");
+    params.handicap_line = f.str("");
+    params.settlement_rule = f.str("");
+
+    let id = f.client().create_claim(&creator, &params);
+    let statement = f.client().get_claim_statement(&id);
+    assert_eq!(statement.question, params.question);
+    assert_eq!(statement.digest, f.client().get_claim_statement_digest(&id));
 }
