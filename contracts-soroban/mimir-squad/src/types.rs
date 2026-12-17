@@ -106,6 +106,44 @@ pub struct ClaimResult {
     pub net: i128,
 }
 
+/// One participant's read-only entitlement in a squad market.
+///
+/// Amounts are exact integer USDC atomic units, computed by the same helpers
+/// `claim` uses, so a record never disagrees with the payout it previews.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ParticipantEntitlement {
+    pub participant: Address,
+    pub side: u32,
+    /// Deposited amount on this side, before any payout.
+    pub principal: i128,
+    /// Gross payout the participant would receive, before fees.
+    pub gross: i128,
+    /// Fee charged on profit only.
+    pub fee: i128,
+    /// Amount the participant would receive: `gross - fee`.
+    pub net: i128,
+    /// Whether the participant has already pulled this position.
+    pub claimed: bool,
+}
+
+/// A paginated window into a squad market's participant entitlements.
+///
+/// `items` holds up to `limit` records starting at `offset` (or up to
+/// `MAX_ENTITLEMENT_PAGE` when `limit == 0`), ordered by side (`SIDE_A` entries
+/// first, then `SIDE_B`), each side in deposit order. `total` is the full
+/// roster length so a caller can detect the last page without fetching an extra
+/// empty one.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EntitlementPage {
+    pub items: Vec<ParticipantEntitlement>,
+    /// Roster position of the first item returned, clamped to `total`.
+    pub offset: u32,
+    /// Total number of participants across both sides, not just this page.
+    pub total: u32,
+}
+
 /// Protocol limits enforced by `create_market`, exposed for clients so a UI can
 /// validate a market before submitting it.
 #[contracttype]
@@ -220,4 +258,7 @@ pub enum Error {
     ManifestDigestMismatch = 36,
     /// New market creation or deposits are blocked while the pool is paused.
     Paused = 37,
+    /// `get_entitlements_page` was called with a `limit` above
+    /// [`MAX_ENTITLEMENT_PAGE`]. Refused before reading any entitlement.
+    PageTooLarge = 38,
 }

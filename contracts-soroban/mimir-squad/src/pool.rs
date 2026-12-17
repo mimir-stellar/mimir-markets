@@ -1,15 +1,15 @@
 //! Market lifecycle: create, deposit, withdraw, resolve, claim.
 
-use soroban_sdk::{Address, BytesN, Env, String};
+use soroban_sdk::{Address, BytesN, Env, String, Vec};
 
 use crate::escrow;
 use crate::events;
 use crate::storage;
 use crate::types::{
-    ClaimResult, Error, Market, PendingFeeRecipient, PendingOracle, SettlementReadiness,
-    BPS_DIVISOR, FEE_RECIPIENT_TIMELOCK_SECONDS, MAX_DURATION, MAX_FEE_BPS,
-    MAX_PARTICIPANTS_PER_SIDE, MAX_QUESTION_BYTES, MAX_SQUAD_MEMBERS, MIN_DURATION,
-    ORACLE_TIMELOCK_SECONDS, RESULT_CANCELLED, SIDE_A, SIDE_B,
+    ClaimResult, EntitlementPage, Error, Market, ParticipantEntitlement, PendingFeeRecipient,
+    PendingOracle, SettlementReadiness, BPS_DIVISOR, FEE_RECIPIENT_TIMELOCK_SECONDS, MAX_DURATION,
+    MAX_ENTITLEMENT_PAGE, MAX_FEE_BPS, MAX_PARTICIPANTS_PER_SIDE, MAX_QUESTION_BYTES,
+    MAX_SQUAD_MEMBERS, MIN_DURATION, ORACLE_TIMELOCK_SECONDS, RESULT_CANCELLED, SIDE_A, SIDE_B,
 };
 
 /// The fee on one winning claim: `floor(profit * fee_bps / BPS_DIVISOR)`.
@@ -919,6 +919,56 @@ fn entitlement(
         fee: preview.fee,
         net: preview.net,
         claimed,
+    })
+}
+
+/// Paginated, read-only window into a market's participant entitlements.
+///
+/// Entries are ordered `SIDE_A` first, then `SIDE_B`, each in deposit order.
+/// `limit = 0` returns at most `MAX_ENTITLEMENT_PAGE` remaining records so
+/// every page stays bounded; `limit > MAX_ENTITLEMENT_PAGE` is rejected with
+/// [`Error::PageTooLarge`] before reading any entitlement.
+pub fn entitlements_page(
+    env: &Env,
+    market_id: u64,
+    offset: u32,
+    limit: u32,
+) -> Result<EntitlementPage, Error> {
+    if limit > MAX_ENTITLEMENT_PAGE {
+        return Err(Error::PageTooLarge);
+    }
+    let _market = storage::get_market(env, market_id)?;
+
+    let side_a = storage::participants(env, market_id, SIDE_A);
+    let side_b = storage::participants(env, market_id, SIDE_B);
+    let len_a = side_a.len();
+    let len_b = side_b.len();
+    let total = len_a.checked_add(len_b).ok_or(Error::Overflow)?;
+
+    let start = if offset > total { total } else { offset };
+    let page_limit = if limit == 0 {
+        MAX_ENTITLEMENT_PAGE
+    } else {
+        limit
+    };
+    let end = start.saturating_add(page_limit).min(total);
+
+    let mut items: Vec<ParticipantEntitlement> = Vec::new(env);
+    for idx in start..end {
+        let record = if idx < len_a {
+            let who = side_a.get(idx).unwrap();
+            entitlement(env, market_id, SIDE_A, &who)?
+        } else {
+            let who = side_b.get(idx - len_a).unwrap();
+            entitlement(env, market_id, SIDE_B, &who)?
+        };
+        items.push_back(record);
+    }
+
+    Ok(EntitlementPage {
+        items,
+        offset: start,
+        total,
     })
 }
 

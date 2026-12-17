@@ -45,7 +45,8 @@ fn get_entitlements_page(
 
 `ParticipantEntitlement { participant, side, principal, gross, fee, net, claimed }`
 carries exact integer USDC atomic units. Ordering is `SIDE_A` entries first, then
-`SIDE_B`, each side in deposit order. `limit = 0` returns every remaining record;
+`SIDE_B`, each side in deposit order. `limit = 0` returns at most
+`MAX_ENTITLEMENT_PAGE` remaining records so every page stays bounded;
 `limit > MAX_ENTITLEMENT_PAGE` is refused with `PageTooLarge` before any record is
 read.
 

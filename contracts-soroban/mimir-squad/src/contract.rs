@@ -7,8 +7,9 @@ use crate::escrow;
 use crate::pool;
 use crate::storage;
 use crate::types::{
-    ClaimResult, Error, Market, MigrationCompatibilityReport, PendingOracle, SettlementReadiness,
-    SquadLimits, MAX_BATCH_SIZE, MAX_DURATION, MAX_FEE_BPS, MAX_QUESTION_BYTES, MIN_DURATION,
+    ClaimResult, EntitlementPage, Error, Market, MigrationCompatibilityReport, PendingOracle,
+    SettlementReadiness, SquadLimits, MAX_BATCH_SIZE, MAX_DURATION, MAX_FEE_BPS,
+    MAX_QUESTION_BYTES, MIN_DURATION,
 };
 
 /// Storage schema version exposed to indexers. Bump only with a migration.
@@ -133,10 +134,11 @@ impl MimirSquad {
     /// A paginated, read-only window into a market's participant entitlements.
     ///
     /// Returns up to `limit` records starting at `offset` (0-based); `limit = 0`
-    /// returns every remaining record. `limit` above `MAX_ENTITLEMENT_PAGE` is
-    /// refused, so one page is always bounded. The roster is ordered `SIDE_A`
-    /// entries first, then `SIDE_B`, each in deposit order, and `total` reports
-    /// the full roster length so a caller can detect the last page.
+    /// returns at most `MAX_ENTITLEMENT_PAGE` remaining records. `limit` above
+    /// `MAX_ENTITLEMENT_PAGE` is refused, so one page is always bounded. The
+    /// roster is ordered `SIDE_A` entries first, then `SIDE_B`, each in deposit
+    /// order, and `total` reports the full roster length so a caller can detect
+    /// the last page.
     ///
     /// Read-only: no auth, no token transfer, no state mutation. Amounts are
     /// exact integer USDC atomic units and match what `claim` would pay now.

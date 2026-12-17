@@ -337,3 +337,50 @@ fn a_double_sided_depositor_appears_once_per_side() {
     }
     assert!(side_a_seen && side_b_seen);
 }
+
+#[test]
+fn limit_zero_is_bounded_by_max_entitlement_page() {
+    let f = Fixture::new();
+    let captain = f.user(0);
+    let id = f.market(&captain, 0);
+
+    let extra = 5u32;
+    let total_expected = MAX_ENTITLEMENT_PAGE + extra;
+    let side_a_count = MAX_ENTITLEMENT_PAGE - 2;
+    let side_b_count = total_expected - side_a_count;
+
+    let mut expected = std::vec::Vec::new();
+    for _ in 0..side_a_count {
+        let who = f.user(USDC);
+        f.client().deposit(&who, &id, &SIDE_A, &USDC);
+        expected.push(who);
+    }
+    for _ in 0..side_b_count {
+        let who = f.user(USDC);
+        f.client().deposit(&who, &id, &SIDE_B, &USDC);
+        expected.push(who);
+    }
+
+    let first = f.client().get_entitlements_page(&id, &0, &0);
+    assert_eq!(first.total, total_expected);
+    assert_eq!(first.offset, 0);
+    assert_eq!(first.items.len(), MAX_ENTITLEMENT_PAGE);
+
+    let second = f
+        .client()
+        .get_entitlements_page(&id, &MAX_ENTITLEMENT_PAGE, &0);
+    assert_eq!(second.total, total_expected);
+    assert_eq!(second.offset, MAX_ENTITLEMENT_PAGE);
+    assert_eq!(second.items.len(), extra);
+
+    let mut seen = std::vec::Vec::new();
+    for page in [&first, &second] {
+        for item in page.items.iter() {
+            seen.push(item.participant.clone());
+        }
+    }
+    assert_eq!(
+        seen, expected,
+        "bounded limit=0 pages still walk SIDE_A then SIDE_B in deposit order"
+    );
+}
