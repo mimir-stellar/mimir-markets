@@ -19,11 +19,14 @@ mod resolve;
 mod storage;
 mod types;
 mod util;
-mod contract;
 
 pub use contract::{MimirMarket, MimirMarketClient};
 pub use types::*;
 
+#[cfg(test)]
+mod test_batch_get_claims;
+#[cfg(test)]
+mod test_batch_read;
 #[cfg(test)]
 mod test_challenge_lock;
 #[cfg(test)]
@@ -33,26 +36,22 @@ mod test_decimals;
 #[cfg(test)]
 mod test_dust_isolation;
 #[cfg(test)]
+mod test_fee_recipient_transition;
+#[cfg(test)]
 mod test_fee_rounding;
 #[cfg(test)]
 mod test_fees;
 #[cfg(test)]
-mod test_fee_recipient_transition;
-#[cfg(test)]
 mod test_lifecycle;
 #[cfg(test)]
+mod test_migration_fixtures;
+#[cfg(test)]
 mod test_pagination;
+#[cfg(test)]
+mod test_preflight;
+#[cfg(test)]
+mod test_rematch_status;
 #[cfg(test)]
 mod test_settlement;
 #[cfg(test)]
 mod test_verdict;
-#[cfg(test)]
-mod test_migration_fixtures;
-#[cfg(test)]
-mod test_preflight;
-#[cfg(test)]
-mod test_batch_read;
-#[cfg(test)]
-mod test_batch_get_claims;
-#[cfg(test)]
-mod test_rematch_status;

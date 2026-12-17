@@ -22,17 +22,10 @@ fn creator_index_page_key(
     creator: &Address,
     page: u32,
 ) -> (soroban_sdk::Symbol, Address, u32) {
-    (
-        soroban_sdk::symbol_short!("cclm_pg"),
-        creator.clone(),
-        page,
-    )
+    (soroban_sdk::symbol_short!("cclm_pg"), creator.clone(), page)
 }
 
-fn creator_index_count_key(
-    _env: &Env,
-    creator: &Address,
-) -> (soroban_sdk::Symbol, Address) {
+fn creator_index_count_key(_env: &Env, creator: &Address) -> (soroban_sdk::Symbol, Address) {
     (soroban_sdk::symbol_short!("cclm_ct"), creator.clone())
 }
 
@@ -41,18 +34,17 @@ pub fn creator_index_append(env: &Env, creator: &Address, id: u64) {
     let count: u32 = env.storage().persistent().get(&count_key).unwrap_or(0);
     let page = count / CREATOR_INDEX_PAGE_SIZE;
     let key = creator_index_page_key(env, creator, page);
-    let mut ids: Vec<u64> = env.storage().persistent().get(&key).unwrap_or(Vec::new(env));
+    let mut ids: Vec<u64> = env
+        .storage()
+        .persistent()
+        .get(&key)
+        .unwrap_or(Vec::new(env));
     ids.push_back(id);
     env.storage().persistent().set(&key, &ids);
     env.storage().persistent().set(&count_key, &(count + 1));
 }
 
-pub fn get_creator_claims(
-    env: &Env,
-    creator: Address,
-    offset: u32,
-    limit: u32,
-) -> (Vec<u64>, u32) {
+pub fn get_creator_claims(env: &Env, creator: Address, offset: u32, limit: u32) -> (Vec<u64>, u32) {
     let count_key = creator_index_count_key(env, &creator);
     let total: u32 = env.storage().persistent().get(&count_key).unwrap_or(0);
     let mut out = Vec::new(env);
@@ -64,7 +56,11 @@ pub fn get_creator_claims(
     while remaining > 0 {
         let page = index / CREATOR_INDEX_PAGE_SIZE;
         let key = creator_index_page_key(env, &creator, page);
-        let ids: Vec<u64> = env.storage().persistent().get(&key).unwrap_or(Vec::new(env));
+        let ids: Vec<u64> = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .unwrap_or(Vec::new(env));
         let page_start = page * CREATOR_INDEX_PAGE_SIZE;
         let mut local = index - page_start;
         while local < ids.len() && remaining > 0 {
@@ -79,7 +75,9 @@ pub fn get_creator_claims(
         }
     }
     // TTL extension like other reads.
-    env.storage().persistent().extend_ttl(&count_key, 30, 518_400);
+    env.storage()
+        .persistent()
+        .extend_ttl(&count_key, 30, 518_400);
     if out.len() > 0 {
         let first_page = offset / CREATOR_INDEX_PAGE_SIZE;
         let last_page = (index - 1) / CREATOR_INDEX_PAGE_SIZE;
@@ -124,7 +122,8 @@ pub fn create_claim(env: &Env, creator: Address, params: CreateParams) -> Result
         0
     };
 
-    let max_challengers = if params.max_challengers == 0 || params.max_challengers > MAX_CHALLENGERS {
+    let max_challengers = if params.max_challengers == 0 || params.max_challengers > MAX_CHALLENGERS
+    {
         MAX_CHALLENGERS
     } else {
         params.max_challengers
@@ -169,7 +168,6 @@ pub fn create_claim(env: &Env, creator: Address, params: CreateParams) -> Result
         challenger_claims: 0,
         revision: 1,
         created_at: env.ledger().timestamp(),
-        revision: 1,
         evidence_hash: None,
         context_hash: params.context_hash,
         market: MarketConfig {
@@ -368,8 +366,7 @@ pub fn challenge_claim(
             gross: fixed_odds_gross,
             profit: fixed_odds_profit,
             reserved_creator_liability: claim.reserved_creator_liability,
-            available_creator_liquidity: claim.creator_stake
-                - claim.reserved_creator_liability,
+            available_creator_liquidity: claim.creator_stake - claim.reserved_creator_liability,
         }
         .publish(env);
     }

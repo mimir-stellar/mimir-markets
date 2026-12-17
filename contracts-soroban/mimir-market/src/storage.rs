@@ -6,8 +6,8 @@
 use soroban_sdk::{contracttype, Address, Env, Vec};
 
 use crate::types::{
-    Challenger, ChallengerPage, Claim, Error, FeePolicy, FeeRecipientClass, PendingFeePolicy,
-    PendingOracle, RematchStatus, Verdict,
+    Challenger, ChallengerPage, Claim, ClaimHistoryHead, ClaimTransition, Error, FeePolicy,
+    FeeRecipientClass, PendingFeePolicy, PendingOracle, RematchStatus, Verdict,
 };
 
 /// Maximum number of addresses accepted by [`get_withdrawable_batch`].
@@ -66,6 +66,10 @@ pub enum DataKey {
     Accrued(Address),
     /// Lifetime fees already withdrawn by one recipient.
     ClaimedFees(Address),
+    /// Accrued platform fees per recipient.
+    AccruedPlatform(Address),
+    /// Accrued agent owner fees per recipient.
+    AccruedAgentOwner(Address),
     /// Rematch parent link validation cache: (parent_id, child_id) -> RematchStatus
     RematchParent(u64, u64),
     /// Per-creator claim index page: (creator, page_index) -> Vec<u64> of claim ids.
@@ -193,7 +197,9 @@ pub fn pending_oracle(env: &Env) -> Option<PendingOracle> {
 }
 
 pub fn set_pending_oracle(env: &Env, pending: &PendingOracle) {
-    env.storage().instance().set(&DataKey::PendingOracle, pending);
+    env.storage()
+        .instance()
+        .set(&DataKey::PendingOracle, pending);
 }
 
 pub fn clear_pending_oracle(env: &Env) {
@@ -253,7 +259,9 @@ pub fn platform_fees_accrued(env: &Env) -> i128 {
 
 pub fn add_platform_fees_accrued(env: &Env, delta: i128) {
     let next = platform_fees_accrued(env) + delta;
-    env.storage().instance().set(&DataKey::PlatformFeesAccrued, &next);
+    env.storage()
+        .instance()
+        .set(&DataKey::PlatformFeesAccrued, &next);
 }
 
 pub fn platform_fees_claimed(env: &Env) -> i128 {
@@ -262,7 +270,9 @@ pub fn platform_fees_claimed(env: &Env) -> i128 {
 
 pub fn add_platform_fees_claimed(env: &Env, delta: i128) {
     let next = platform_fees_claimed(env) + delta;
-    env.storage().instance().set(&DataKey::PlatformFeesClaimed, &next);
+    env.storage()
+        .instance()
+        .set(&DataKey::PlatformFeesClaimed, &next);
 }
 
 pub fn agent_owner_fees_accrued(env: &Env) -> i128 {
@@ -271,7 +281,9 @@ pub fn agent_owner_fees_accrued(env: &Env) -> i128 {
 
 pub fn add_agent_owner_fees_accrued(env: &Env, delta: i128) {
     let next = agent_owner_fees_accrued(env) + delta;
-    env.storage().instance().set(&DataKey::AgentOwnerFeesAccrued, &next);
+    env.storage()
+        .instance()
+        .set(&DataKey::AgentOwnerFeesAccrued, &next);
 }
 
 pub fn agent_owner_fees_claimed(env: &Env) -> i128 {
@@ -280,7 +292,9 @@ pub fn agent_owner_fees_claimed(env: &Env) -> i128 {
 
 pub fn add_agent_owner_fees_claimed(env: &Env, delta: i128) {
     let next = agent_owner_fees_claimed(env) + delta;
-    env.storage().instance().set(&DataKey::AgentOwnerFeesClaimed, &next);
+    env.storage()
+        .instance()
+        .set(&DataKey::AgentOwnerFeesClaimed, &next);
 }
 
 pub fn total_withdrawable(env: &Env) -> i128 {
@@ -289,12 +303,16 @@ pub fn total_withdrawable(env: &Env) -> i128 {
 
 pub fn add_total_withdrawable(env: &Env, delta: i128) {
     let next = total_withdrawable(env) + delta;
-    env.storage().instance().set(&DataKey::TotalWithdrawable, &next);
+    env.storage()
+        .instance()
+        .set(&DataKey::TotalWithdrawable, &next);
 }
 
 pub fn sub_total_withdrawable(env: &Env, delta: i128) {
     let next = (total_withdrawable(env) - delta).max(0);
-    env.storage().instance().set(&DataKey::TotalWithdrawable, &next);
+    env.storage()
+        .instance()
+        .set(&DataKey::TotalWithdrawable, &next);
 }
 
 // ── Claims ───────────────────────────────────────────────────────────────────
@@ -635,6 +653,82 @@ pub fn add_claimed_fees(env: &Env, who: &Address, delta: i128) {
     set_address_i128(env, key, next);
 }
 
+pub fn accrued_class_fees(env: &Env, who: &Address, class: FeeRecipientClass) -> i128 {
+    match class {
+        FeeRecipientClass::Platform => address_i128(env, DataKey::AccruedPlatform(who.clone())),
+        FeeRecipientClass::AgentOwner => address_i128(env, DataKey::AccruedAgentOwner(who.clone())),
+    }
+}
+
+pub fn add_accrued_class_fees(env: &Env, who: &Address, class: FeeRecipientClass, delta: i128) {
+    match class {
+        FeeRecipientClass::Platform => {
+            let key = DataKey::AccruedPlatform(who.clone());
+            let next = address_i128(env, key.clone()) + delta;
+            set_address_i128(env, key, next);
+        }
+        FeeRecipientClass::AgentOwner => {
+            let key = DataKey::AccruedAgentOwner(who.clone());
+            let next = address_i128(env, key.clone()) + delta;
+            set_address_i128(env, key, next);
+        }
+    }
+}
+
+pub fn clear_accrued_class_fees(env: &Env, who: &Address) -> (i128, i128) {
+    let plat_key = DataKey::AccruedPlatform(who.clone());
+    let owner_key = DataKey::AccruedAgentOwner(who.clone());
+    let plat_amt = address_i128(env, plat_key.clone());
+    let owner_amt = address_i128(env, owner_key.clone());
+    if plat_amt > 0 {
+        set_address_i128(env, plat_key, 0);
+    }
+    if owner_amt > 0 {
+        set_address_i128(env, owner_key, 0);
+    }
+    (plat_amt, owner_amt)
+}
+
+// ── Claim transition history ──────────────────────────────────────────────────
+
+pub fn claim_history_head(env: &Env, id: u64) -> Option<ClaimHistoryHead> {
+    let key = DataKey::ClaimHistoryHead(id);
+    let head: Option<ClaimHistoryHead> = env.storage().persistent().get(&key);
+    if head.is_some() {
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, BUMP_THRESHOLD, BUMP_EXTEND);
+    }
+    head
+}
+
+pub fn set_claim_history_head(env: &Env, id: u64, head: &ClaimHistoryHead) {
+    let key = DataKey::ClaimHistoryHead(id);
+    env.storage().persistent().set(&key, head);
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, BUMP_THRESHOLD, BUMP_EXTEND);
+}
+
+pub fn claim_history_entry(env: &Env, id: u64, seq: u32) -> Option<ClaimTransition> {
+    let key = DataKey::ClaimHistoryEntry(id, seq);
+    let entry: Option<ClaimTransition> = env.storage().persistent().get(&key);
+    if entry.is_some() {
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, BUMP_THRESHOLD, BUMP_EXTEND);
+    }
+    entry
+}
+
+pub fn set_claim_history_entry(env: &Env, entry: &ClaimTransition) {
+    let key = DataKey::ClaimHistoryEntry(entry.claim_id, entry.seq);
+    env.storage().persistent().set(&key, entry);
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, BUMP_THRESHOLD, BUMP_EXTEND);
+}
+
 /// Read accrued, unclaimed fees without any pause check.
 ///
 /// Fee pulls are always pull-based and MUST remain available while paused so
@@ -655,12 +749,7 @@ pub fn get_rematch_parent_status(
     env.storage().persistent().get(&key)
 }
 
-pub fn set_rematch_parent_status(
-    env: &Env,
-    parent_id: u64,
-    child_id: u64,
-    status: &RematchStatus,
-) {
+pub fn set_rematch_parent_status(env: &Env, parent_id: u64, child_id: u64, status: &RematchStatus) {
     let key = DataKey::RematchParent(parent_id, child_id);
     env.storage().persistent().set(&key, status);
     env.storage()

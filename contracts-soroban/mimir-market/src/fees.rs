@@ -1,13 +1,23 @@
 //! Payout arithmetic. The mirror of this lives in `lib/fees.ts`.
 
-use soroban_sdk::{Env, Symbol, Vec};
+use soroban_sdk::{Address, Env, Symbol, Vec};
 
 use crate::escrow;
 use crate::events;
 use crate::storage;
 use crate::types::{
-    Error, FeeClassLiability, FeeLiabilitySummary, FeeRecipientClass, FeeSnapshot, BPS_DIVISOR,
+    Error, FeeClassLiability, FeeLiabilitySummary, FeePolicyCompatibility, FeeRecipientClass,
+    FeeRoundingMode, FeeSnapshot, BPS_DIVISOR, FEE_POLICY_COMPAT_VERSION, FEE_TIMELOCK_SECONDS,
+    MAX_TOTAL_FEE_BPS, MIN_STAKE, USDC_DECIMALS,
 };
+
+/// Accrued, claimed and outstanding fee values for one recipient.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FeeBalance {
+    pub accrued: i128,
+    pub claimed: i128,
+    pub outstanding: i128,
+}
 
 /// Version 1: truncate gross pool/fixed-odds payouts and each profit-fee leg;
 /// leave fee remainders with the participant and pool dust with the last puller.
@@ -128,7 +138,12 @@ mod settlement_vector_tests {
         // Three challengers stake 1, 1, 1 (total 3) against a creator stake of 2.
         // Each owes floor(1 * 2 / 3) = 0, so the whole pool remains as dust.
         assert_eq!(pool_share(1, 2, 3).unwrap(), 0);
-        assert_eq!(pool_share(1, 2, 3).unwrap() + pool_share(1, 2, 3).unwrap() + pool_share(1, 2, 3).unwrap(), 0);
+        assert_eq!(
+            pool_share(1, 2, 3).unwrap()
+                + pool_share(1, 2, 3).unwrap()
+                + pool_share(1, 2, 3).unwrap(),
+            0
+        );
         // Stakes 2, 3, 5 (total 10) against creator stake 7:
         // floor(2*7/10)=1, floor(3*7/10)=2, floor(5*7/10)=3 -> sum 6, dust 1.
         assert_eq!(pool_share(2, 7, 10).unwrap(), 1);
@@ -288,5 +303,44 @@ pub fn fee_liability_by_class(
         accrued,
         claimed,
         collectible,
+    })
+}
+
+/// Build the bounded fee-policy compatibility descriptor for generated clients.
+pub fn fee_policy_compatibility(env: &Env) -> Result<FeePolicyCompatibility, Error> {
+    if !storage::is_initialized(env) {
+        return Err(Error::NotInitialized);
+    }
+
+    let policy = storage::fee_policy(env)?;
+    let has_pending_policy = storage::pending_fee_policy(env).is_some();
+
+    let mut supported_fields = Vec::new(env);
+    supported_fields.push_back(Symbol::new(env, "platform_fee_bps"));
+    supported_fields.push_back(Symbol::new(env, "agent_owner_fee_bps"));
+    supported_fields.push_back(Symbol::new(env, "platform_recipient"));
+    supported_fields.push_back(Symbol::new(env, "agent_owner_recipient"));
+    supported_fields.push_back(Symbol::new(env, "revision"));
+
+    let current_total_fee_bps = policy
+        .platform_fee_bps
+        .checked_add(policy.agent_owner_fee_bps)
+        .ok_or(Error::Overflow)?;
+
+    Ok(FeePolicyCompatibility {
+        schema_version: FEE_POLICY_COMPAT_VERSION,
+        supported_fields,
+        max_total_fee_bps: MAX_TOTAL_FEE_BPS,
+        bps_divisor: BPS_DIVISOR,
+        fee_timelock_seconds: FEE_TIMELOCK_SECONDS,
+        usdc_decimals: USDC_DECIMALS,
+        min_stake: MIN_STAKE,
+        rounding_mode: FeeRoundingMode::FloorPerLegParticipantRemainder,
+        profit_only: true,
+        pull_based_payouts: true,
+        exact_usdc_escrow: true,
+        current_revision: policy.revision,
+        current_total_fee_bps,
+        has_pending_policy,
     })
 }
