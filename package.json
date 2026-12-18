@@ -92,7 +92,8 @@
     "migrate:status": "tsx scripts/migrate.ts status",
     "migrate:up": "tsx scripts/migrate.ts up",
     "migrate:down": "tsx scripts/migrate.ts down",
-    "migrate:verify": "tsx scripts/migrate.ts verify"
+    "migrate:verify": "tsx scripts/migrate.ts verify",
+    "check:worker-env-docs": "node scripts/check-worker-env-docs.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.52.0",
