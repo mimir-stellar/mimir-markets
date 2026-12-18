@@ -185,7 +185,7 @@ Before any computation or network requests, `settle(claim)` runs lightweight san
 - **Evidence Spending Budget:** If `PAY_EVIDENCE !== "0"`, the oracle calculates an evidence budget based on `EVIDENCE_POOL_BPS` (default `50` bps = 0.5% of total pot), bounded between `EVIDENCE_MIN_USDC` (default `0.001` USDC) and `EVIDENCE_MAX_USDC` (default `0.05` USDC).
 - **Host Routing:**
   - `coingecko.com`: Handled by `fetchCoinGeckoSnapshot` (`fetcher: "coingecko-api"`).
-  - General URLs: `tryDirectFetch` attempts direct HTTP GET (following max 5 redirects with manual hop validation).
+  - General URLs: `tryDirectFetch` attempts direct HTTP GET (following max 5 redirects with manual hop validation and one shared deadline across all hops).
   - HTTP 402 Payment Required: If a source requires payment and `paidFetch` is provided, `fetchViaHttp402` pays with a budgeted USDC transfer (`fetcher: "bot-paid"`).
   - Cloudflare / Scraped Fallback: If blocked by bot protection or if content is under 200 characters, falls back to Jina Reader (`https://r.jina.ai/URL`) (`fetcher: "jina"`).
 - **Outage Protection:** If evidence retrieval fails, `evidence.failure` is set. The oracle defers the claim to the next poll. **A fetch failure is never converted into an on-chain refund.**

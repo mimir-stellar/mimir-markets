@@ -389,6 +389,13 @@ fn refund_open_claim(env: &Env, claim_id: u64, claim: &mut Claim) -> Result<(), 
     {
         return Err(Error::ClaimHasActiveClaims);
     }
+    util::assert_claim_conservation(&claim)?;
+
+    let usdc = storage::usdc(env)?;
+    let refund = claim.creator_stake;
+    if escrow::balance(env, &usdc) < refund {
+        return Err(Error::RefundNotEscrowed);
+    }
 
     let usdc = storage::usdc(env)?;
     if escrow::balance(env, &usdc) < claim.creator_stake {
