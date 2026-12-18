@@ -193,10 +193,10 @@ export const NETWORK_PASSPHRASE: string     // Test SDF Network ; September 2015
 export const STELLAR_EXPLORER_URL: string   // https://stellar.expert/explorer/testnet
 export function getSorobanServer(): rpc.Server
 export function getHorizonServer(): Horizon.Server
-export function isAccountAddress(v: string): boolean    // G…
+export function isAccountAddress(v: string): boolean    // G… only; muxed M… is not a bare account
 export function isContractAddress(v: string): boolean   // C…
 export function getExplorerTxUrl / getExplorerAccountUrl / getExplorerContractUrl
-export function getExplorerAddressUrl(address)           // dispatches on address form
+export function getExplorerAddressUrl(address)           // dispatches on address form; muxed M… accounts normalise to their base G… account
 export function stroopsToXlm(stroops: bigint): number
 ```
 
