@@ -29,6 +29,24 @@ import { isTraceId } from "./trace-id";
 
 export type Severity = "ok" | "warn" | "critical";
 
+/**
+ * The dependency probe groups `/api/health` collects in parallel.
+ *
+ * A probe group that misses the route's overall deadline is reported as a
+ * `warn` "degraded" alarm for that group. It must not be reported as healthy
+ * (empty windows and zero backlogs read as green) nor as missing (absent worker
+ * rows and a never-synced index page as critical), because a slow dependency is
+ * degraded, not evidence of either.
+ */
+export type HealthProbeGroup = "database" | "failure-window" | "balance";
+
+/** Operator-facing description of each probe group, for the degraded alarm line. */
+export const HEALTH_PROBE_GROUP_LABELS: Record<HealthProbeGroup, string> = {
+  database: "database probe (worker heartbeats, index sync age, settlement backlog)",
+  "failure-window": "failure-window probe (rpc, facilitator and research sources)",
+  balance: "agent balance probe (Horizon account reads)",
+};
+
 /** Re-exported so a collector can validate an id it did not mint itself. */
 export { isTraceId };
 
@@ -114,6 +132,14 @@ export interface HealthSnapshot {
    * surface, fault-injection profiles) omit it and raise no balance alarms.
    */
   agentBalancesUsdc?: Record<string, number | null>;
+  /**
+   * Probe groups that missed the collector's overall deadline, so their
+   * signals are unknown rather than absent. The evaluator reports one degraded
+   * alarm per listed group and suppresses that group's healthy/missing
+   * interpretation, so a hung dependency cannot page as a dead worker and
+   * cannot read as green either.
+   */
+  timedOutProbes?: readonly HealthProbeGroup[];
 }
 
 export interface TraderCycleSummary {
@@ -252,6 +278,8 @@ export function worstSeverity(alarms: Alarm[]): Severity {
 export interface HealthReport {
   status: Severity;
   alarms: Alarm[];
+  /** Probe groups reported as degraded because they missed the deadline. */
+  timedOutProbes: HealthProbeGroup[];
   /** Every measurement, alarming or not, so a graph has data before an incident. */
   measurements: {
     indexLastSyncAgeSec: number | null;
@@ -286,7 +314,24 @@ export function evaluateHealth(
   const workerTraceIds: Record<string, string | null> = {};
   const workerDetails: Record<string, string | null> = {};
 
-  for (const worker of snapshot.workers) {
+  // A probe group that missed the collector's deadline is degraded: one warn
+  // alarm names it, and the group's signals are suppressed below so they can be
+  // read as neither healthy nor missing.
+  const timedOutProbes = [...new Set(snapshot.timedOutProbes ?? [])];
+  const probeTimedOut = (group: HealthProbeGroup): boolean => timedOutProbes.includes(group);
+  for (const group of timedOutProbes) {
+    alarms.push({
+      id: `probe.${group}.deadline`,
+      severity: "warn",
+      message: `${HEALTH_PROBE_GROUP_LABELS[group]} exceeded the health deadline and is reported as degraded`,
+      observed: 0,
+      threshold: 0,
+      unit: "seconds",
+    });
+  }
+
+  if (!probeTimedOut("database")) {
+    for (const worker of snapshot.workers) {
     // Validated again here rather than trusted from the snapshot: this function
     // is the one place the id reaches a public, unauthenticated response.
     workerTraceIds[worker.name] = isTraceId(worker.lastTraceId) ? worker.lastTraceId : null;
@@ -333,87 +378,93 @@ export function evaluateHealth(
         unit: "count",
       });
     }
+    }
   }
 
-  if (snapshot.indexLastSyncAgeSec === null) {
-    // Rule 1 again: an index that has never synced is empty, not fresh.
-    alarms.push({
-      id: "index.never_synced",
-      severity: "critical",
-      message: "read-index has never completed a sync",
-      observed: 0,
-      threshold: t.indexStaleCriticalSec,
-      unit: "seconds",
-    });
-  } else {
-    const stale = threshold(
-      "index.stale",
-      snapshot.indexLastSyncAgeSec,
-      t.indexStaleWarnSec,
-      t.indexStaleCriticalSec,
+  if (!probeTimedOut("database")) {
+    if (snapshot.indexLastSyncAgeSec === null) {
+      // Rule 1 again: an index that has never synced is empty, not fresh.
+      alarms.push({
+        id: "index.never_synced",
+        severity: "critical",
+        message: "read-index has never completed a sync",
+        observed: 0,
+        threshold: t.indexStaleCriticalSec,
+        unit: "seconds",
+      });
+    } else {
+      const stale = threshold(
+        "index.stale",
+        snapshot.indexLastSyncAgeSec,
+        t.indexStaleWarnSec,
+        t.indexStaleCriticalSec,
+        "seconds",
+        (level) => `read-index last synced ${snapshot.indexLastSyncAgeSec}s ago (${level})`,
+      );
+      if (stale) alarms.push(stale);
+    }
+
+    const queue = threshold(
+      "queue.lag",
+      snapshot.oldestQueuedJobAgeSec,
+      t.queueLagWarnSec,
+      t.queueLagCriticalSec,
       "seconds",
-      (level) => `read-index last synced ${snapshot.indexLastSyncAgeSec}s ago (${level})`,
+      (level) => `oldest queued job is ${snapshot.oldestQueuedJobAgeSec}s old (${level})`,
     );
-    if (stale) alarms.push(stale);
+    if (queue) alarms.push(queue);
+
+    // Rule 3: the age of the oldest UNSETTLED market, not the average of settled
+    // ones — the latter improves as things get stuck.
+    const settlement = threshold(
+      "settlement.overdue",
+      snapshot.oldestOverdueSettlementSec,
+      t.settlementWarnSec,
+      t.settlementCriticalSec,
+      "seconds",
+      (level) =>
+        `a market has been awaiting settlement for ${snapshot.oldestOverdueSettlementSec}s past its deadline (${level})`,
+    );
+    if (settlement) alarms.push(settlement);
+
+    const backlog = threshold(
+      "oracle.backlog",
+      snapshot.oracleBacklog,
+      t.oracleBacklogWarn,
+      t.oracleBacklogCritical,
+      "count",
+      (level) => `${snapshot.oracleBacklog} markets are past deadline awaiting the oracle (${level})`,
+    );
+    if (backlog) alarms.push(backlog);
   }
 
-  const queue = threshold(
-    "queue.lag",
-    snapshot.oldestQueuedJobAgeSec,
-    t.queueLagWarnSec,
-    t.queueLagCriticalSec,
-    "seconds",
-    (level) => `oldest queued job is ${snapshot.oldestQueuedJobAgeSec}s old (${level})`,
-  );
-  if (queue) alarms.push(queue);
+  if (!probeTimedOut("failure-window")) {
+    const rpc = rateAlarm("rpc.failures", snapshot.rpc, t.rpcFailureWarn, t.rpcFailureCritical, "RPC");
+    if (rpc) alarms.push(rpc);
 
-  // Rule 3: the age of the oldest UNSETTLED market, not the average of settled
-  // ones — the latter improves as things get stuck.
-  const settlement = threshold(
-    "settlement.overdue",
-    snapshot.oldestOverdueSettlementSec,
-    t.settlementWarnSec,
-    t.settlementCriticalSec,
-    "seconds",
-    (level) =>
-      `a market has been awaiting settlement for ${snapshot.oldestOverdueSettlementSec}s past its deadline (${level})`,
-  );
-  if (settlement) alarms.push(settlement);
+    const facilitator = rateAlarm(
+      "facilitator.failures",
+      snapshot.facilitator,
+      t.facilitatorFailureWarn,
+      t.facilitatorFailureCritical,
+      "x402 facilitator",
+    );
+    if (facilitator) alarms.push(facilitator);
 
-  const backlog = threshold(
-    "oracle.backlog",
-    snapshot.oracleBacklog,
-    t.oracleBacklogWarn,
-    t.oracleBacklogCritical,
-    "count",
-    (level) => `${snapshot.oracleBacklog} markets are past deadline awaiting the oracle (${level})`,
-  );
-  if (backlog) alarms.push(backlog);
+    // Research sources are a soft dependency: a dead source degrades evidence
+    // quality, it does not take the product down, so it can only ever warn.
+    const sources = rateAlarm(
+      "sources.failures",
+      snapshot.sources,
+      t.sourceFailureWarn,
+      Number.POSITIVE_INFINITY,
+      "research source",
+    );
+    if (sources) alarms.push(sources);
+  }
 
-  const rpc = rateAlarm("rpc.failures", snapshot.rpc, t.rpcFailureWarn, t.rpcFailureCritical, "RPC");
-  if (rpc) alarms.push(rpc);
-
-  const facilitator = rateAlarm(
-    "facilitator.failures",
-    snapshot.facilitator,
-    t.facilitatorFailureWarn,
-    t.facilitatorFailureCritical,
-    "x402 facilitator",
-  );
-  if (facilitator) alarms.push(facilitator);
-
-  // Research sources are a soft dependency: a dead source degrades evidence
-  // quality, it does not take the product down, so it can only ever warn.
-  const sources = rateAlarm(
-    "sources.failures",
-    snapshot.sources,
-    t.sourceFailureWarn,
-    Number.POSITIVE_INFINITY,
-    "research source",
-  );
-  if (sources) alarms.push(sources);
-
-  for (const [name, balance] of Object.entries(snapshot.agentBalancesUsdc ?? {})) {
+  if (!probeTimedOut("balance")) {
+    for (const [name, balance] of Object.entries(snapshot.agentBalancesUsdc ?? {})) {
     if (balance === null) {
       alarms.push({
         id: `agent.${name}.untrusted`,
@@ -440,12 +491,14 @@ export function evaluateHealth(
         });
       }
     }
+    }
   }
 
   return {
     status: worstSeverity(alarms),
     // Critical first so a truncated pager message still carries the worst news.
     alarms: alarms.sort((a, b) => severityRank(b.severity) - severityRank(a.severity)),
+    timedOutProbes,
     measurements: {
       indexLastSyncAgeSec: snapshot.indexLastSyncAgeSec,
       oldestQueuedJobAgeSec: snapshot.oldestQueuedJobAgeSec,
@@ -470,6 +523,98 @@ function severityRank(severity: Severity): number {
 export function healthHttpStatus(status: Severity): number {
   return status === "critical" ? 503 : 200;
 }
+
+// ── Health probe deadline ─────────────────────────────────────────────────────
+
+/**
+ * Default overall deadline (ms) bounding `/api/health`'s parallel dependency
+ * probes. The endpoint is what a load balancer and an operator both read during
+ * an incident, so a single hung dependency (a database socket that never errors,
+ * a Horizon read that never returns) must not be able to stall the response past
+ * this bound.
+ */
+export const DEFAULT_HEALTH_PROBE_DEADLINE_MS = 2_500;
+
+/** Environment override for the health probe deadline. */
+export const HEALTH_PROBE_DEADLINE_ENV = "HEALTH_PROBE_DEADLINE_MS";
+
+/**
+ * Deadline for `/api/health`'s dependency probes, in milliseconds.
+ *
+ * A non-positive or unparsable override falls back to the default rather than
+ * throwing: the health endpoint must answer even when its configuration is bad.
+ */
+export function healthProbeDeadlineMs(
+  env: NodeJS.ProcessEnv | Record<string, string | undefined> = process.env,
+): number {
+  const raw = env[HEALTH_PROBE_DEADLINE_ENV]?.trim();
+  if (!raw) return DEFAULT_HEALTH_PROBE_DEADLINE_MS;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : DEFAULT_HEALTH_PROBE_DEADLINE_MS;
+}
+
+/**
+ * The sentinel a deadline race resolves with. A class rather than a bare symbol
+ * so typed outcomes narrow cleanly and nobody can forge a timeout mid-signal.
+ */
+class HealthProbeTimedOut {
+  readonly timedOut = true as const;
+}
+
+/** Shared instance: timeouts are distinguished by identity, not contents. */
+export const PROBE_TIMED_OUT = new HealthProbeTimedOut();
+
+/** Either a probe group's result or the shared timeout sentinel. */
+export type HealthProbeOutcome<T> = T | HealthProbeTimedOut;
+
+/** True when a probe group outcome is the timeout sentinel. */
+export function isProbeTimedOut<T>(outcome: HealthProbeOutcome<T>): outcome is HealthProbeTimedOut {
+  return (outcome as unknown) === (PROBE_TIMED_OUT as unknown);
+}
+
+/** Timer injection for `probeWithDeadline`, so tests need no real sleeps. */
+export interface HealthProbeTimers {
+  setTimeout?: typeof globalThis.setTimeout;
+  clearTimeout?: typeof globalThis.clearTimeout;
+}
+
+/**
+ * Bound one probe group by the overall deadline.
+ *
+ * Resolves with the probe's own value when it settles in time, with
+ * {@link PROBE_TIMED_OUT} when the deadline wins, and rejects with the probe's
+ * own error otherwise — the caller decides which failures are nulls and which
+ * are alarms, so wrapping cannot change existing error semantics.
+ *
+ * Timers are released as soon as the probe settles, and unref'd so a pending
+ * deadline cannot keep a shutting-down process alive. Kept in this pure module
+ * rather than `lib/ops/heartbeat.ts` so its coverage does not depend on the
+ * database layer loading.
+ */
+export function probeWithDeadline<T>(
+  probe: Promise<T>,
+  deadlineMs: number,
+  timers: HealthProbeTimers = {},
+): Promise<HealthProbeOutcome<T>> {
+  if (!(deadlineMs > 0)) return probe;
+  const schedule = timers.setTimeout ?? globalThis.setTimeout;
+  const cancel = timers.clearTimeout ?? globalThis.clearTimeout;
+  return new Promise<HealthProbeOutcome<T>>((resolve, reject) => {
+    const timer = schedule(() => resolve(PROBE_TIMED_OUT as HealthProbeOutcome<T>), deadlineMs);
+    if (typeof (timer as { unref?: () => void } | undefined)?.unref === "function") {
+      (timer as { unref: () => void }).unref();
+    }
+    const settle = (finish: () => void) => {
+      cancel(timer);
+      finish();
+    };
+    probe.then(
+      (value) => settle(() => resolve(value)),
+      (error) => settle(() => reject(error)),
+    );
+  });
+}
+
 
 // ── Heartbeat storage ─────────────────────────────────────────────────────────
 
