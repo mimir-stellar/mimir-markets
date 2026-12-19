@@ -68,6 +68,8 @@ export interface WorkerBeat {
   lastBeatAtMs: number | null;
   /** Set when the worker reported a beat but with an error attached. */
   lastError?: string;
+  /** Cycle detail the worker attached to its last beat, if any. */
+  lastDetail?: string;
   /**
    * How often this worker is supposed to report.
    *
@@ -140,14 +142,6 @@ export interface HealthSnapshot {
    * cannot read as green either.
    */
   timedOutProbes?: readonly HealthProbeGroup[];
-}
-
-export interface TraderCycleSummary {
-  personasRun: number;
-  stakes: number;
-  skips: number;
-  failures: number;
-  missingKeySkips: number;
 }
 
 export interface Thresholds {
