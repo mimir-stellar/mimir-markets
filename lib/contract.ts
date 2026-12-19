@@ -140,7 +140,9 @@ export interface ClaimData {
   counter_position: string;
   resolution_url: string;
   creator_stake: number;
+  creator_stake_atomic?: bigint;
   total_challenger_stake: number;
+  total_challenger_stake_atomic?: bigint;
   reserved_creator_liability: number;
   available_creator_liability: number;
   deadline: number;
@@ -164,6 +166,7 @@ export interface ClaimData {
   first_challenger?: string;
   challenger_addresses?: string[];
   total_pot: number;
+  total_pot_atomic?: bigint;
   /** Hex of the oracle evidence hash — the on-chain reasoning trace. */
   evidence_hash?: string;
   /** Hex of the research context hash snapshotted at creation. */
@@ -208,7 +211,9 @@ export interface VSData {
   challengers?: ClaimChallenger[];
   counter_position?: string;
   creator_stake?: number;
+  creator_stake_atomic?: bigint;
   total_challenger_stake?: number;
+  total_challenger_stake_atomic?: bigint;
   reserved_creator_liability?: number;
   available_creator_liability?: number;
   winner_side?: ClaimData["winner_side"];
@@ -224,6 +229,7 @@ export interface VSData {
   visibility?: ClaimData["visibility"];
   is_private?: boolean;
   total_pot?: number;
+  total_pot_atomic?: bigint;
   challenger_addresses?: string[];
   remaining_escrow?: number;
   challenger_claims?: number;
@@ -724,7 +730,9 @@ export function decodeClaim(
     counter_position: claim.counter_position,
     resolution_url: claim.resolution_url,
     creator_stake: creatorStakeUsdc,
+    creator_stake_atomic: claim.creator_stake,
     total_challenger_stake: totalChStakeUsdc,
+    total_challenger_stake_atomic: claim.total_challenger_stake,
     reserved_creator_liability: reservedUsdc,
     available_creator_liability: availLiab,
     deadline: Number(claim.deadline),
@@ -752,6 +760,7 @@ export function decodeClaim(
     first_challenger: addresses[0] ?? ZERO_ADDRESS,
     challenger_addresses: addresses,
     total_pot: creatorStakeUsdc + totalChStakeUsdc,
+    total_pot_atomic: claim.creator_stake + claim.total_challenger_stake,
   };
 }
 
@@ -1858,6 +1867,23 @@ export function getVSTotalPot(vs: VSData) {
     return vs.creator_stake + vs.total_challenger_stake;
   }
   return vs.stake_amount * (vs.opponent === ZERO_ADDRESS ? 1 : 2);
+}
+
+export function getVSTotalPotAtomic(vs: VSData): bigint | null {
+  if (typeof vs.total_pot_atomic === "bigint") return vs.total_pot_atomic;
+  if (
+    typeof vs.creator_stake_atomic === "bigint" &&
+    typeof vs.total_challenger_stake_atomic === "bigint"
+  ) {
+    return vs.creator_stake_atomic + vs.total_challenger_stake_atomic;
+  }
+  if (
+    typeof vs.creator_stake === "number" &&
+    typeof vs.total_challenger_stake === "number"
+  ) {
+    return usdcToUnits(vs.creator_stake) + usdcToUnits(vs.total_challenger_stake);
+  }
+  return null;
 }
 
 export function getVSSingleWinnerPayout(vs: VSData): number | null {

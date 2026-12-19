@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { formatUsdc, formatUsdcBare } from "../../lib/money";
+import { formatUsdc, formatUsdcBare, formatUsdcAtomic, formatUsdcBareAtomic } from "../../lib/money";
 
 // ── formatUsdc: non-finite and zero ──────────────────────────────────────────
 
@@ -101,4 +101,30 @@ test("formatUsdcBare returns '0' for values below 0.000001 (rounds to 0 by forma
 test("formatUsdcBare rounds to 2 decimal places maximum", () => {
   // 1234.567 → "1,234.57" (2dp max)
   assert.equal(formatUsdcBare(1234.567), "1,234.57");
+});
+
+// ── atomic USDC variants ─────────────────────────────────────────────────────
+
+test("formatUsdcAtomic keeps the sub-micro sentinel at the 7-decimal boundary", () => {
+  assert.equal(formatUsdcAtomic(9n), "<0.000001 USDC");
+  assert.equal(formatUsdcAtomic(10n), "0.000001 USDC");
+  assert.equal(formatUsdcAtomic(-9n), "<0.000001 USDC");
+});
+
+test("formatUsdcAtomic handles exact 7-decimal and whole-unit boundaries", () => {
+  assert.equal(formatUsdcAtomic(999999n), "0.099999 USDC");
+  assert.equal(formatUsdcAtomic(1000000n), "0.1 USDC");
+  assert.equal(formatUsdcAtomic(9999999n), "0.999999 USDC");
+  assert.equal(formatUsdcAtomic(10000000n), "1.00 USDC");
+  assert.equal(formatUsdcAtomic(123456789n), "12.35 USDC");
+});
+
+test("formatUsdcBareAtomic groups whole values and rounds at 2 decimals", () => {
+  assert.equal(formatUsdcBareAtomic(123450000n), "12.35");
+  assert.equal(formatUsdcBareAtomic(123400000n), "12.34");
+  assert.equal(formatUsdcBareAtomic(123456789n), "12.35");
+  assert.equal(formatUsdcBareAtomic(9n), "0");
+  assert.equal(formatUsdcBareAtomic(100000n), "0.01");
+  assert.equal(formatUsdcBareAtomic(10000000n), "1");
+  assert.equal(formatUsdcBareAtomic(1234500000n), "123.45");
 });
