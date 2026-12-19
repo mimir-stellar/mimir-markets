@@ -40,6 +40,19 @@ To run a single named test within a file, pass Node's test name pattern flag:
 node --import tsx --test --test-name-pattern="<pattern>" tests/node/<file>.test.ts
 ```
 
+## Docs anchors
+
+`components/docs/anchors.ts` owns the ordered fragment IDs and TOC titles used
+by `DocsToc.tsx` and `DocsSections.tsx`. Keep IDs stable so existing bookmarks
+continue to work. When adding a section to `app/[locale]/docs/page.tsx`, add its
+ID and TOC title to the shared model in the same order. `DocsSection` accepts
+only a shared `DocsAnchor`; its heading title may differ from the shorter TOC
+label.
+
+Run `npm run test:node -- docs-anchors docs-contents` after changing docs
+navigation. The rendered-page checks cover both TOC layouts, section order,
+unique targets, and missing or duplicate target failures.
+
 ## Running a single contract test
 
 Contract tests are Rust tests in the `mimir-market` crate. To run one test by name:

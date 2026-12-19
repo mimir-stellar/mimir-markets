@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { DocsToc } from "@/components/docs/DocsToc";
+import { DocsSection as Section } from "@/components/docs/DocsSections";
 
 import { Link } from "@/i18n/navigation";
 import { BlueprintHeading } from "@/components/BlueprintGrid";
@@ -918,29 +919,6 @@ function ByoaSequenceDiagram() {
 
 /* ── Helpers ─────────────────────────────────────────────────────────────── */
 
-/**
- * A numbered section. The number is looked up from TOC_SECTIONS rather than
- * passed in: it was previously written in both places, so inserting a section
- * meant renumbering every later one by hand and the sidebar silently drifting
- * out of step with the headings.
- */
-function sectionNumber(id: string): string {
-  const index = TOC_SECTIONS.findIndex((section) => section.id === id);
-  return index < 0 ? "" : String(index + 1).padStart(2, "0");
-}
-
-function Section({ id, title, children }: { id: string; title: string; children: React.ReactNode }) {
-  return (
-    <section id={id} className="scroll-mt-24 space-y-6">
-      <header className="space-y-1.5">
-        <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-pv-emerald">{sectionNumber(id)}</p>
-        <h2 className="text-2xl font-bold tracking-tight text-pv-text sm:text-3xl">{title}</h2>
-      </header>
-      <div className="space-y-5 text-[15px] leading-relaxed text-pv-text/85">{children}</div>
-    </section>
-  );
-}
-
 function Card({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="rounded-2xl border border-pv-border/40 bg-pv-surface/70 p-5">
@@ -959,34 +937,6 @@ function DiagramFrame({ children, caption }: { children: React.ReactNode; captio
   );
 }
 
-/* ── Contents model: one array feeds both the sidebar and the numbering ────── */
-
-const TOC_SECTIONS = [
-  { id: "what", title: "What Mimir is" },
-  { id: "why-stellar", title: "Why USDC on Stellar" },
-  { id: "architecture", title: "Architecture" },
-  { id: "flow", title: "End-to-end flow" },
-  { id: "sources", title: "Where markets come from" },
-  { id: "lifecycle", title: "The claim lifecycle" },
-  { id: "oracle", title: "The oracle and its evidence" },
-  { id: "fees", title: "Platform fees" },
-  { id: "baskets", title: "Agent baskets" },
-  { id: "copy-trading", title: "Copy trading" },
-  { id: "agents", title: "The agents" },
-  { id: "byoa", title: "Bring your own agent" },
-  { id: "connect", title: "Connect your agent" },
-  { id: "stellar-stack", title: "The Stellar stack" },
-  { id: "wallets", title: "Wallets, fees and signatures" },
-  { id: "lepton", title: "x402 payments and the council" },
-  { id: "state-machine", title: "State machine" },
-  { id: "contract", title: "Smart contract terms" },
-  { id: "custody", title: "What Mimir never holds" },
-  { id: "ops", title: "Flags and kill switches" },
-  { id: "play", title: "How to play" },
-  { id: "glossary", title: "Glossary" },
-  { id: "faq", title: "FAQ" },
-] as const;
-
 function CodeBlock({ title, children }: { title: string; children: string }) {
   return (
     <figure className="overflow-hidden rounded-xl border border-pv-border/40 bg-pv-bg/60">
@@ -997,99 +947,6 @@ function CodeBlock({ title, children }: { title: string; children: string }) {
         <code>{children}</code>
       </pre>
     </figure>
-  );
-}
-
-/**
- * Left-rail table of contents. Sticky on desktop so it stays in view while the
- * article scrolls; a collapsible panel on mobile. A single IntersectionObserver
- * highlights the section currently being read.
- */
-function DocsToc() {
-  const [active, setActive] = useState<string>(TOC_SECTIONS[0].id);
-
-  useEffect(() => {
-    // Smooth anchor scrolling, scoped to this page and restored on unmount.
-    const root = document.documentElement;
-    const previous = root.style.scrollBehavior;
-    root.style.scrollBehavior = "smooth";
-
-    // ponytail: one observer over all sections. The rootMargin narrows the
-    // "active" band to the upper viewport so the highlight tracks reading
-    // position; a scroll-direction state machine would be more code for the
-    // same visible result.
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) setActive(entry.target.id);
-        }
-      },
-      { rootMargin: "-15% 0px -75% 0px" },
-    );
-    for (const { id } of TOC_SECTIONS) {
-      const el = document.getElementById(id);
-      if (el) observer.observe(el);
-    }
-    return () => {
-      root.style.scrollBehavior = previous;
-      observer.disconnect();
-    };
-  }, []);
-
-  const list = (
-    <ul>
-      {TOC_SECTIONS.map(({ id, title }, index) => (
-        <li key={id}>
-          <a
-            href={`#${id}`}
-            aria-current={active === id ? "true" : undefined}
-            title={title}
-            className={`block truncate border-l-2 py-[3px] pl-3 text-[12px] transition-[color,border-color,transform,background-color] duration-200 ease-out ${
-              active === id
-                ? "translate-x-0.5 border-pv-emerald bg-pv-emerald/[0.06] font-semibold text-pv-text"
-                : "border-pv-border/30 text-pv-muted hover:border-pv-emerald/60 hover:text-pv-text"
-            }`}
-          >
-            <span className="mr-2 font-mono text-[10px] text-pv-emerald/80">
-              {String(index + 1).padStart(2, "0")}
-            </span>
-            {title}
-          </a>
-        </li>
-      ))}
-    </ul>
-  );
-
-  return (
-    <>
-      <details className="mb-8 rounded-2xl border border-pv-border/30 bg-pv-surface/40 p-4 lg:hidden">
-        <summary className="cursor-pointer text-[10px] font-bold uppercase tracking-[0.22em] text-pv-muted">
-          Contents
-        </summary>
-        <div className="mt-3">{list}</div>
-      </details>
-      {/*
-        Three layouts, because "beside the article" only exists at some widths:
-
-          < lg          the collapsible panel above — no room for a rail at all
-          lg → 1760px   a sticky rail in the flow, to the RIGHT of the article
-          ≥ 1760px      fixed in the right margin, clear of the blueprint rules
-
-        1760px is where the margin outside the 1200px column finally exceeds the
-        rail's own width; below that, escaping the column would put the contents
-        on top of the text it indexes.
-      */}
-      <nav
-        aria-label="Table of contents"
-        className="sticky top-24 hidden max-h-[calc(100vh-7rem)] w-64 overflow-y-auto overflow-x-hidden overscroll-contain pb-4 pl-2
-                   animate-[docs-toc-in_400ms_ease-out_both]
-                   lg:block
-                   min-[1760px]:fixed min-[1760px]:right-[max(1.5rem,calc((100vw-1200px)/2-17rem))] min-[1760px]:top-52 min-[1760px]:max-h-[calc(100vh-16rem)]"
-      >
-        <p className="mb-3 text-[10px] font-bold uppercase tracking-[0.22em] text-pv-muted">Contents</p>
-        {list}
-      </nav>
-    </>
   );
 }
 
