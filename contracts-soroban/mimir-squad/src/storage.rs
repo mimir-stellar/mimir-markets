@@ -30,8 +30,20 @@ pub enum DataKey {
     Participants(u64, u32),
 }
 
-const BUMP_THRESHOLD: u32 = 120_960;
-const BUMP_EXTEND: u32 = 518_400;
+/// Persistent entries are bumped to roughly 30 days of ledgers on touch so an
+/// open market cannot be archived out from under its participants.
+pub(crate) const BUMP_THRESHOLD: u32 = 120_960;
+/// Extend-to target (in ledgers) when bumping TTLs. ~30 days at 5s/ledger.
+pub(crate) const BUMP_EXTEND: u32 = 518_400;
+
+/// Extend the instance TTL on state-changing entry points so contract config
+/// (owner/oracle/USDC/fee recipient/timelocks/accrued fees) does not archive
+/// while markets remain active. Read-only views must not call this.
+pub fn extend_instance_ttl(env: &Env) {
+    env.storage()
+        .instance()
+        .extend_ttl(BUMP_THRESHOLD, BUMP_EXTEND);
+}
 
 // ── Config ───────────────────────────────────────────────────────────────────
 

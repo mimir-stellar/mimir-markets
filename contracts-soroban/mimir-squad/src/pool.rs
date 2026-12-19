@@ -151,6 +151,7 @@ pub fn initialize(
     escrow::require_usdc_decimals(env, &usdc)?;
     storage::mark_initialized(env);
     storage::set_config(env, &usdc, &oracle, &fee_recipient);
+    storage::extend_instance_ttl(env);
     Ok(())
 }
 
@@ -162,6 +163,7 @@ pub fn create_market(
     fee_bps: u32,
 ) -> Result<u64, Error> {
     captain.require_auth();
+    storage::extend_instance_ttl(env);
 
     if question.is_empty() {
         return Err(Error::EmptyQuestion);
@@ -218,6 +220,7 @@ pub fn deposit(
     amount: i128,
 ) -> Result<(), Error> {
     participant.require_auth();
+    storage::extend_instance_ttl(env);
 
     let mut market = storage::get_market(env, market_id)?;
     if market.resolved || env.ledger().timestamp() >= market.deadline {
@@ -324,6 +327,7 @@ pub fn withdraw_before_deadline(
     amount: i128,
 ) -> Result<(), Error> {
     participant.require_auth();
+    storage::extend_instance_ttl(env);
     require_side(side)?;
 
     let mut market = storage::get_market(env, market_id)?;
@@ -387,6 +391,7 @@ pub fn withdraw_before_deadline(
 
 
 pub fn transition_deadline(env: &Env, market_id: u64) -> Result<(), Error> {
+    storage::extend_instance_ttl(env);
     let mut market = storage::get_market(env, market_id)?;
     if market.resolved {
         return Err(Error::Locked);
@@ -436,6 +441,7 @@ pub fn transition_deadline(env: &Env, market_id: u64) -> Result<(), Error> {
 
 pub fn resolve(env: &Env, market_id: u64, result: u32) -> Result<(), Error> {
     storage::oracle(env)?.require_auth();
+    storage::extend_instance_ttl(env);
 
     let mut market = storage::get_market(env, market_id)?;
     if market.resolved {
@@ -501,6 +507,7 @@ pub fn resolve(env: &Env, market_id: u64, result: u32) -> Result<(), Error> {
 pub fn cancel_market(env: &Env, market_id: u64) -> Result<(), Error> {
     let mut market = storage::get_market(env, market_id)?;
     market.captain.require_auth();
+    storage::extend_instance_ttl(env);
 
     if market.resolved {
         return Err(Error::AlreadyResolved);
@@ -567,6 +574,7 @@ pub fn claim(
     side: u32,
 ) -> Result<i128, Error> {
     participant.require_auth();
+    storage::extend_instance_ttl(env);
     require_side(side)?;
 
     let mut market = storage::get_market(env, market_id)?;
@@ -664,6 +672,7 @@ pub fn claim_parked_payout(
     side: u32,
 ) -> Result<i128, Error> {
     participant.require_auth();
+    storage::extend_instance_ttl(env);
     require_side(side)?;
 
     let amount = storage::payout_of(env, market_id, side, &participant);
@@ -683,6 +692,7 @@ pub fn claim_parked_payout(
 pub fn claim_fees(env: &Env) -> Result<i128, Error> {
     let recipient = storage::fee_recipient(env)?;
     recipient.require_auth();
+    storage::extend_instance_ttl(env);
 
     let amount = storage::accrued_fees(env);
     if amount <= 0 {
@@ -917,6 +927,7 @@ pub fn settlement_readiness(env: &Env, market_id: u64) -> Result<SettlementReadi
 /// the change is timelocked, so accruals cannot be redirected instantly.
 pub fn queue_fee_recipient(env: &Env, new_recipient: Address) -> Result<(), Error> {
     storage::fee_recipient(env)?.require_auth();
+    storage::extend_instance_ttl(env);
     let executable_at = env
         .ledger()
         .timestamp()
@@ -940,6 +951,7 @@ pub fn queue_fee_recipient(env: &Env, new_recipient: Address) -> Result<(), Erro
 
 pub fn cancel_fee_recipient(env: &Env) -> Result<(), Error> {
     storage::fee_recipient(env)?.require_auth();
+    storage::extend_instance_ttl(env);
     if storage::pending_fee_recipient(env).is_none() {
         return Err(Error::NoFeeRecipientQueued);
     }
@@ -950,6 +962,7 @@ pub fn cancel_fee_recipient(env: &Env) -> Result<(), Error> {
 
 /// Permissionless once the timelock has elapsed.
 pub fn execute_fee_recipient(env: &Env) -> Result<(), Error> {
+    storage::extend_instance_ttl(env);
     let queued = storage::pending_fee_recipient(env).ok_or(Error::NoFeeRecipientQueued)?;
     if env.ledger().timestamp() < queued.executable_at {
         return Err(Error::Timelocked);
@@ -1024,6 +1037,7 @@ pub fn migration_compatibility_report(
 /// have notice before settlement authority moves.
 pub fn queue_oracle(env: &Env, new_oracle: Address) -> Result<(), Error> {
     storage::oracle(env)?.require_auth();
+    storage::extend_instance_ttl(env);
     let executable_at = env
         .ledger()
         .timestamp()
@@ -1047,6 +1061,7 @@ pub fn queue_oracle(env: &Env, new_oracle: Address) -> Result<(), Error> {
 
 pub fn cancel_oracle(env: &Env) -> Result<(), Error> {
     storage::oracle(env)?.require_auth();
+    storage::extend_instance_ttl(env);
     if storage::pending_oracle(env).is_none() {
         return Err(Error::NothingQueued);
     }
@@ -1057,6 +1072,7 @@ pub fn cancel_oracle(env: &Env) -> Result<(), Error> {
 
 /// Permissionless once the timelock has elapsed.
 pub fn execute_oracle(env: &Env) -> Result<(), Error> {
+    storage::extend_instance_ttl(env);
     let queued = storage::pending_oracle(env).ok_or(Error::NothingQueued)?;
     if env.ledger().timestamp() < queued.executable_at {
         return Err(Error::Timelocked);
