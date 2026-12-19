@@ -21,6 +21,7 @@
     "check:locales": "node scripts/check-locale-completeness.mjs",
     "check:locales:strict": "node scripts/check-locale-completeness.mjs --strict",
     "check:driver-parity": "node scripts/ci/check-driver-parity.mjs",
+    "check:imports": "node scripts/ci/check-import-resolution.mjs",
     "ci:changed-paths": "node scripts/ci/changed-paths.mjs",
     "check:lockfile": "git diff --exit-code package-lock.json",
     "check:toolchains": "tsx scripts/check-contract-toolchains.ts",

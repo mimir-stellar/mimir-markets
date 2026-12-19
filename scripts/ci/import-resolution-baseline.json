@@ -1,0 +1,97 @@
+{
+  "note": "Known-unresolved imports. Regenerate with: npm run check:imports -- --update-baseline",
+  "unresolved": [
+    {
+      "file": "agents/council/index.ts",
+      "specifier": "./shared/config"
+    },
+    {
+      "file": "agents/council/shared/persona-runner.ts",
+      "specifier": "./config"
+    },
+    {
+      "file": "agents/oracle/index.ts",
+      "specifier": "../../lib/oracle/classify-claims"
+    },
+    {
+      "file": "agents/oracle/index.ts",
+      "specifier": "./evaluate"
+    },
+    {
+      "file": "app/[locale]/agents/[id]/page.tsx",
+      "specifier": "@/lib/server/ui-fixture"
+    },
+    {
+      "file": "app/[locale]/explorer/ExploreClient.tsx",
+      "specifier": "@/components/explorer/ExploreFilterBar"
+    },
+    {
+      "file": "app/[locale]/profile/[address]/page.tsx",
+      "specifier": "@/lib/explorer/cursor"
+    },
+    {
+      "file": "app/[locale]/vs/[id]/page.tsx",
+      "specifier": "@/components/vs/detail/ProgressBar"
+    },
+    {
+      "file": "app/[locale]/vs/[id]/page.tsx",
+      "specifier": "@/lib/vs/detail-preview"
+    },
+    {
+      "file": "app/api/council/vote/route.ts",
+      "specifier": "@/lib/council/history"
+    },
+    {
+      "file": "app/api/vs/route.ts",
+      "specifier": "@/lib/api/cursor"
+    },
+    {
+      "file": "components/dashboard/DashboardPortfolioSection.tsx",
+      "specifier": "./RiskAndActionsColumn"
+    },
+    {
+      "file": "components/dashboard/DashboardPortfolioSection.tsx",
+      "specifier": "./StakeHoldingsColumn"
+    },
+    {
+      "file": "components/docs/DocsSections.test.tsx",
+      "specifier": "./anchors"
+    },
+    {
+      "file": "components/docs/DocsToc.tsx",
+      "specifier": "./anchors"
+    },
+    {
+      "file": "components/ui/index.ts",
+      "specifier": "./ConfirmDialog"
+    },
+    {
+      "file": "lib/api/rate-limit.ts",
+      "specifier": "@/lib/server/rate-limit-postgres"
+    },
+    {
+      "file": "lib/contract/mapping.ts",
+      "specifier": "./client"
+    },
+    {
+      "file": "lib/contract/reads.ts",
+      "specifier": "./client"
+    },
+    {
+      "file": "lib/migrations/index.ts",
+      "specifier": "./postgres-store"
+    },
+    {
+      "file": "lib/paid-revenue.ts",
+      "specifier": "./x402/decision-trace"
+    },
+    {
+      "file": "scratch-csrf.ts",
+      "specifier": "../../lib/api/policy"
+    },
+    {
+      "file": "tests/node/council-config.test.ts",
+      "specifier": "../../agents/council/shared/config.js"
+    }
+  ]
+}

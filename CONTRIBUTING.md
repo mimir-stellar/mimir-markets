@@ -87,6 +87,7 @@ npm run check:schema-snapshot # Postgres schema snapshot gate (-- --write to upd
 npm run verify:migration-rehearsal # Migration up/down rehearsal from a synthetic read-index snapshot
 npm run check:locales:strict # Locale completeness check (non-strict: npm run check:locales)
 npm run check:driver-parity  # CI path-scope parity check
+npm run check:imports        # Unresolved ./ and @/ imports (see docs/CI_IMPORT_RESOLUTION.md)
 npm run check:openapi        # Agent OpenAPI contract check (-- --write to regenerate)
 npm run verify:cache-backup -- tests/fixtures/cache-backup/valid.json
 npm run verify:release-readiness # Release checklist (-- --manifest <file> for revision-bound evidence)
@@ -97,6 +98,12 @@ npm run test:coverage        # Money-moving module coverage thresholds via c8
 npm run smoke:browser        # Secret-free Playwright browser smoke
 npm run test:contracts       # Soroban Rust contract test suite
 ```
+
+`npm run check:imports` runs before `typecheck` in CI: a `./` or `@/` import
+with no target file fails there first, with the file and line. Pre-existing
+unresolved imports are recorded in `scripts/ci/import-resolution-baseline.json`;
+see [docs/CI_IMPORT_RESOLUTION.md](docs/CI_IMPORT_RESOLUTION.md) before adding
+an entry.
 
 Single-command scripts forward trailing arguments via `npm run <script> -- <args...>` (for example `npm run check:openapi -- --write`, `npm run verify:cache-backup -- tests/fixtures/cache-backup/valid.json`, or `npm run test:node -- --no-cache`).
 
