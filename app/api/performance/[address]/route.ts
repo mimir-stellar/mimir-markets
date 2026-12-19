@@ -10,7 +10,6 @@ export async function GET(
   { params }: { params: Promise<{ address: string }> },
 ) {
   const { address } = await params;
-  const cursor = request.nextUrl.searchParams.get("cursor") ?? undefined;
   return handlePerformanceGet(address, {
     ip: clientIpFrom(request.headers),
     // Freshness metadata (trusted ledger, observation time, known gaps) is
