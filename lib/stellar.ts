@@ -255,6 +255,23 @@ export function requireSquadContractId(): string {
   return id;
 }
 
+/**
+ * Normalise a Stellar account StrKey to its underlying `G…` ed25519 public key.
+ *
+ * `G…` keys pass through unchanged. Muxed `M…` accounts (69 chars) are decoded
+ * and re-encoded as their base account, because stellar.expert's `/account/…`
+ * route only accepts a plain `G…` address. Anything else is rejected: it is
+ * malformed and no explorer link is produced for it.
+ */
+export function normaliseAccountAddress(address: string): string {
+  if (StrKey.isValidEd25519PublicKey(address)) return address;
+  if (StrKey.isValidMed25519PublicKey(address)) {
+    const raw = StrKey.decodeMed25519PublicKey(address);
+    return StrKey.encodeEd25519PublicKey(raw.subarray(0, -8));
+  }
+  throw new Error(`expected a Stellar account address (G… or muxed M…), got ${address}`);
+}
+
 // ── Explorer links ────────────────────────────────────────────────────────────
 
 /**
@@ -268,7 +285,7 @@ export function getExplorerTxUrl(txHash: string): string {
 }
 
 export function getExplorerAccountUrl(publicKey: string): string {
-  return `${STELLAR_EXPLORER_URL}/account/${publicKey}`;
+  return `${STELLAR_EXPLORER_URL}/account/${normaliseAccountAddress(publicKey)}`;
 }
 
 export function getExplorerContractUrl(contractId: string): string {
