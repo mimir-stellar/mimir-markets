@@ -1,8 +1,16 @@
 import { NextResponse } from "next/server";
-import { RESEARCH_ADAPTERS } from "@/lib/research/adapters";
-import { CATEGORY_POLICIES } from "@/lib/research/categories";
+import { buildResearchManifestResponse } from "@/lib/research/manifest";
 
 export const runtime = "nodejs";
-export async function GET() {
-  return NextResponse.json({ schemaVersion: 1, adapters: RESEARCH_ADAPTERS, categories: CATEGORY_POLICIES });
+
+export async function GET(request?: Request): Promise<NextResponse> {
+  return buildResearchManifestResponse(request);
+}
+
+export async function HEAD(request?: Request): Promise<NextResponse> {
+  const response = buildResearchManifestResponse(request);
+  return new NextResponse(null, {
+    status: response.status,
+    headers: response.headers,
+  });
 }

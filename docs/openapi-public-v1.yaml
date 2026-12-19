@@ -879,7 +879,7 @@ paths:
                             - route
                           routeKey: "/api/research/manifest"
                         schemaVersion: 1
-                        cacheControl: no-store
+                        cacheControl: "public, max-age=60, s-maxage=300, stale-while-revalidate=600"
                       - id: share.card.get
                         path: "/api/share/{id}"
                         methods:
