@@ -31,6 +31,7 @@ export interface LimitRule {
 }
 
 export interface RateLimitKeys {
+  /** Canonical client IP from `clientIpFrom(headers)` (RFC 5952 for IPv6). */
   ip?: string;
   wallet?: string;
   agentId?: string;
