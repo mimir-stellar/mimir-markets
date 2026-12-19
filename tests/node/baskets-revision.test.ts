@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import {
   compositionRevision,
   isSuggestionStale,
-} from "./baskets";
+} from "../../lib/baskets";
 
 const A = [
   { agentId: "agent-a", weightBps: 7000 },

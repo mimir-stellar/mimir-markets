@@ -8,7 +8,7 @@ import {
   basketMessage,
   canonicalizeMembers,
   validateBasketComposition,
-} from "./baskets";
+} from "../../lib/baskets";
 
 const baseArgs = {
   name: "Tech",

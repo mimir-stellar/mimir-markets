@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { COPY_INTENT_RECONCILE_WINDOW_MS, gateResubmission, reconcileUnknownIntents, reservedSpendAtomic, type CopyChainPosition, type CopyExecutionIntent } from "./copy-trading";
+import { COPY_INTENT_RECONCILE_WINDOW_MS, gateResubmission, reconcileUnknownIntents, reservedSpendAtomic, type CopyChainPosition, type CopyExecutionIntent } from "../../lib/copy-trading";
 
 const UNIT = 10_000_000n;
 const POLICY = "perm-1";

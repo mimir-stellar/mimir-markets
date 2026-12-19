@@ -22,7 +22,7 @@ The first command installs the JavaScript/TypeScript dependencies; the second wa
 
 ## Running a single node test
 
-The full suite is driven by `scripts/run-node-tests.mjs`, but you don't need it while iterating. To run one test file directly:
+The full suite is driven by `scripts/run-node-tests.mjs`, which executes tests under `tests/node/` and fails if any orphaned `*.test.ts(x)` files exist outside `tests/node/`. You don't need the full runner while iterating—to run one test file directly:
 
 ```bash
 node --import tsx --test tests/node/<file>.test.ts
