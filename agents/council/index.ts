@@ -7,7 +7,9 @@
  *   1. Reads the claim count + each open/active claim from the contract.
  *   2. Builds a per-cycle evidence cache so 10 personas share 1 HTTP
  *      fetch per resolution URL.
- *   3. For each (claim, persona) pair, runs the decision pipeline:
+ *   3. For each (claim, persona) pair, runs the cheap skip pre-check (private,
+ *      self-created, full, already challenged, insufficient bankroll) before
+ *      buying peer reads or running the decision pipeline:
  *        - Specialists skip out-of-category claims (no LLM call)
  *        - Rule-based personas evaluate from pool state (no LLM call)
  *        - LLM personas call Gemini with a persona-specific prompt prefix
@@ -43,7 +45,6 @@ import { requireAnyLLMKey, applyWorkerGeminiKey } from "../../lib/agent-bootstra
 import { BATCH_GET_CLAIMS_MAX, batchGetClaims, getClaimCount, readClaimRaw } from "../../lib/contract";
 import { readAgentBalances } from "../../lib/agent-wallets";
 import { STELLAR_NETWORK, requireMarketContractId } from "../../lib/stellar";
-import { unitsToUsdc } from "../../lib/usdc";
 import { reportingPoll, runWorkerLoop } from "../../lib/ops/heartbeat";
 import { resolvePollJitterMs } from "../../lib/ops/poll-jitter";
 import {
@@ -72,21 +73,19 @@ import {
   philosopherPublicEnv,
   philosopherSecretEnv,
 } from "./philosophers";
-import { runPersonaForClaim } from "./shared/persona-runner";
-import { pruneEvidenceCache } from "./shared/evidence-cache";
 import {
-  buyPeerReasoning,
-  substantivePeerReads,
-  claimStatementDigest,
-  peerReasoningCacheKey,
-  prunePeerReasoningCache,
-} from "./shared/peer-reasoning";
+  processPersonaClaimWithPeerReads,
+  runPersonaForClaim,
+} from "./shared/persona-runner";
+import { pruneEvidenceCache } from "./shared/evidence-cache";
+import { prunePeerReasoningCache } from "./shared/peer-reasoning";
 import { toClaimOnChain } from "./shared/types";
 import { parseCouncilConfig } from "./shared/config";
 import { maxAgeForCategory } from "./shared/evidence-freshness";
 import type {
   ClaimOnChain,
   PersonaRunnerContext,
+  PersonaStakeReceipt,
   EvidenceCacheEntry,
 } from "./shared/types";
 
@@ -118,6 +117,7 @@ const PEER_READS_BASE_URL  = process.env.MIMIR_BASE_URL ?? "http://localhost:300
 const PEER_READS_PER_PERSONA = CONFIG.peerReadsPerPersona;
 const PEER_READ_DELAY_MS   = CONFIG.peerReadDelayMs;
 const PEER_READ_CAP_USDC   = CONFIG.peerReadCapUsdc;
+const DRY_RUN              = process.env.COUNCIL_DRY_RUN === "1";
 const CONTRACT_ID          = requireMarketContractId();
 
 // ── Env guard ─────────────────────────────────────────────────────────────────
@@ -281,39 +281,27 @@ async function poll(): Promise<void> {
   for (const persona of ALL_ACTIVE) {
     for (const claim of claims) {
       try {
-        if (PEER_READS_ENABLED && PEER_READS_PER_PERSONA > 0) {
-          const digest = claimStatementDigest(claim);
-          const reads = substantivePeerReads(await buyPeerReasoning({
-            buyer: persona,
-            activePersonas: ALL_ACTIVE,
-            claimId: claim.id,
+        const result = await processPersonaClaimWithPeerReads(
+          persona,
+          claim,
+          ctx,
+          ALL_ACTIVE,
+          {
+            enabled: PEER_READS_ENABLED,
             baseUrl: PEER_READS_BASE_URL,
             readsPerPersona: PEER_READS_PER_PERSONA,
             capUsdc: PEER_READ_CAP_USDC,
             delayMs: PEER_READ_DELAY_MS,
-            statementDigest: digest,
-            claim,
-          }));
-          if (reads.length > 0) {
-            const formattedReads = reads.map(
-              (read) => `${read.sellerName}: ${read.reasoning}`,
-            );
-            peerReasoning.set(peerReasoningCacheKey(claim.id, persona.slug, digest), formattedReads);
-            peerReasoning.set(`${claim.id}:${persona.slug}`, formattedReads);
-            const paidUsdc = reads.reduce(
-              (sum, read) => sum + unitsToUsdc(BigInt(read.pricePaidUnits ?? "0")),
-              0,
-            );
-            console.log(
-              `[council:${persona.slug}] bought ${reads.length} peer read(s) for claim #${claim.id} ` +
-              `(${paidUsdc.toFixed(6)} USDC)`,
-            );
-          }
-        }
-        const receipt = await withBackoff("council", () => runPersonaForClaim(persona, claim, ctx), {
-          policy: COUNCIL_BACKOFF,
-        });
-        if (receipt) stakesThisCycle += 1;
+            dryRun: DRY_RUN,
+          },
+          {
+            runPersona: (p, c, context) =>
+              withBackoff("council", () => runPersonaForClaim(p, c, context), {
+                policy: COUNCIL_BACKOFF,
+              }) as Promise<PersonaStakeReceipt | null>,
+          },
+        );
+        if (result.receipt) stakesThisCycle += 1;
       } catch (err) {
         if (err instanceof BackoffError) {
           console.warn(`[council:${persona.slug}] ${describeBackoffError(err)} on claim #${claim.id}`);
