@@ -26,7 +26,7 @@ import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
 import { claimFees, getAccruedFees, getWithdrawable, withdraw } from "@/lib/contract";
-import { getUsdcBalanceUnits, unitsToUsdc } from "@/lib/usdc";
+import { formatAtomicUsdc, getUsdcBalanceUnits } from "@/lib/usdc";
 import { useWallet } from "@/lib/wallet";
 import { acquireTxLock } from "@/lib/tx-lock";
 import { evaluateUsdcTrustlineGate } from "@/lib/usdcTrustlineGate";
@@ -42,9 +42,9 @@ export default function AccountBalances({ className = "" }: { className?: string
   const { address, isConnected, signer, sessionRevision } = useWallet();
   const trustline = useUsdcTrustline();
 
-  const [usdc, setUsdc] = useState<number | null>(null);
-  const [withdrawable, setWithdrawable] = useState(0);
-  const [fees, setFees] = useState(0);
+  const [usdc, setUsdc] = useState<bigint | null>(null);
+  const [withdrawable, setWithdrawable] = useState<bigint>(0n);
+  const [fees, setFees] = useState<bigint>(0n);
   const [loadFailed, setLoadFailed] = useState(false);
   const [busy, setBusy] = useState<Action>(null);
   const trustlineGate = evaluateUsdcTrustlineGate({
@@ -59,14 +59,14 @@ export default function AccountBalances({ className = "" }: { className?: string
   const load = useCallback(async () => {
     if (!address) {
       setUsdc(null);
-      setWithdrawable(0);
-      setFees(0);
+      setWithdrawable(0n);
+      setFees(0n);
       setLoadFailed(false);
       return;
     }
     setUsdc(null);
-    setWithdrawable(0);
-    setFees(0);
+    setWithdrawable(0n);
+    setFees(0n);
     setLoadFailed(false);
     try {
       const [balanceUnits, parked, accrued] = await Promise.all([
@@ -74,7 +74,7 @@ export default function AccountBalances({ className = "" }: { className?: string
         getWithdrawable(address),
         getAccruedFees(address),
       ]);
-      setUsdc(balanceUnits === null ? null : unitsToUsdc(balanceUnits));
+      setUsdc(balanceUnits);
       setWithdrawable(parked);
       setFees(accrued);
       setLoadFailed(false);
@@ -107,7 +107,7 @@ export default function AccountBalances({ className = "" }: { className?: string
     setBusy(action);
     try {
       const result = action === "withdraw" ? await withdraw(signer) : await claimFees(signer);
-      const amount = result.amount.toFixed(2);
+      const amount = formatAtomicUsdc(result.amountAtomic);
       toast.success(
         action === "withdraw" ? t("withdrawSuccess", { amount }) : t("claimFeesSuccess", { amount }),
       );
@@ -150,24 +150,24 @@ export default function AccountBalances({ className = "" }: { className?: string
             <span className={label}>{t("usdcBalance")}</span>
             {/* Null is not zero: null means this account holds no USDC trustline
                 at all, which the gate above is already asking them to fix. */}
-            <span className={value}>{usdc === null ? "—" : `${usdc.toFixed(2)} USDC`}</span>
+            <span className={value}>{usdc === null ? "—" : `${formatAtomicUsdc(usdc)} USDC`}</span>
           </div>
 
           <div className={row}>
             <span className={label}>{t("withdrawable")}</span>
             <span className="flex items-center gap-3">
-              <span className={value}>{withdrawable.toFixed(2)} USDC</span>
+              <span className={value}>{formatAtomicUsdc(withdrawable)} USDC</span>
               <button
                 type="button"
                 onClick={() => void run("withdraw")}
-                disabled={withdrawable <= 0 || busy !== null || !trustlineGate.allowed}
+                disabled={withdrawable <= 0n || busy !== null || !trustlineGate.allowed}
                 className="btn-compact-primary px-3 py-1.5 text-[12px] disabled:opacity-40"
               >
                 {busy === "withdraw"
                   ? t("pending")
-                  : withdrawable <= 0
+                  : withdrawable <= 0n
                     ? t("withdrawNone")
-                    : t("withdrawCta", { amount: withdrawable.toFixed(2) })}
+                    : t("withdrawCta", { amount: formatAtomicUsdc(withdrawable) })}
               </button>
             </span>
           </div>
@@ -175,18 +175,18 @@ export default function AccountBalances({ className = "" }: { className?: string
           <div className={row}>
             <span className={label}>{t("accruedFees")}</span>
             <span className="flex items-center gap-3">
-              <span className={value}>{fees.toFixed(2)} USDC</span>
+              <span className={value}>{formatAtomicUsdc(fees)} USDC</span>
               <button
                 type="button"
                 onClick={() => void run("fees")}
-                disabled={fees <= 0 || busy !== null || !trustlineGate.allowed}
+                disabled={fees <= 0n || busy !== null || !trustlineGate.allowed}
                 className="btn-compact-primary px-3 py-1.5 text-[12px] disabled:opacity-40"
               >
                 {busy === "fees"
                   ? t("pending")
-                  : fees <= 0
+                  : fees <= 0n
                     ? t("claimFeesNone")
-                    : t("claimFeesCta", { amount: fees.toFixed(2) })}
+                    : t("claimFeesCta", { amount: formatAtomicUsdc(fees) })}
               </button>
             </span>
           </div>

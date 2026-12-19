@@ -15,29 +15,27 @@
 export interface ParkedPayoutInput {
   /** Connected wallet address, or null when no wallet. */
   address: string | null;
-  /** Parked amount for that address in display USDC (`getWithdrawable`). */
-  withdrawable: number;
+  /** Parked amount for that address in atomic 7-decimal USDC units (`getWithdrawable`). */
+  withdrawable: bigint;
 }
 
 export interface ParkedPayoutView {
   /** Show the parked-payout section: funded, connected, and actually parked. */
   visible: boolean;
-  /** The parked amount in display USDC; 0 when hidden. */
-  amount: number;
+  /** The parked amount in atomic 7-decimal USDC units; 0n when hidden/non-positive. */
+  amount: bigint;
 }
 
 /**
  * The section shows only for a connected wallet with a strictly positive parked
  * balance. Zero means "nothing parked" — the normal state — and hiding it keeps
- * the payout card focused on the claim; a failed or partial read must never
- * render a phantom balance, so non-finite values are treated as zero.
+ * the payout card focused on the claim; a failed, negative, or non-bigint read
+ * must never render a phantom balance, so invalid values are treated as 0n.
  */
 export function evaluateParkedPayout(input: ParkedPayoutInput): ParkedPayoutView {
-  const amount =
-    Number.isFinite(input.withdrawable) && input.withdrawable > 0
-      ? input.withdrawable
-      : 0;
-  return { visible: Boolean(input.address) && amount > 0, amount };
+  const raw = input.withdrawable;
+  const amount = typeof raw === "bigint" && raw > 0n ? raw : 0n;
+  return { visible: Boolean(input.address) && amount > 0n, amount };
 }
 
 /** Default inputs for tests: connected wallet with nothing parked. */
@@ -46,7 +44,7 @@ export function parkedPayoutFixture(
 ): ParkedPayoutInput {
   return {
     address: "GMOCK",
-    withdrawable: 0,
+    withdrawable: 0n,
     ...overrides,
   };
 }

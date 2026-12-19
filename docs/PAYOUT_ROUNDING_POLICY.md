@@ -56,6 +56,15 @@ before simulation or asking for a signer. They require a deployment exposing the
 new methods and never silently fall back to an unversioned quote. Existing
 adapters remain available for current deployments.
 
+All balance and payout-preview readers in `lib/contract.ts` (`getWithdrawable`,
+`getAccruedFees`, `getPlatformStats`, `quoteChallengerPayout`,
+`quoteChallengerPayoutVersioned`, `getSquadDeposit`, and `previewSquadClaim`)
+return exact `bigint` atomic 7-decimal USDC units rather than IEEE-754 floats.
+Callers compare and aggregate in `bigint` (for example `lib/parked-payout.ts`)
+and convert to display strings only at the UI edge via `formatAtomicUsdc` from
+`lib/usdc.ts`, preserving values above `2^53` atomic units and sub-cent
+remainders without float rounding.
+
 Rust and Node tests consume `fixtures/payout-rounding/v1.json`, a shared synthetic
 fixture pinning the version, decimals, independent fee rounding, one-unit profit,
 refunds and pool dust. Atomic amounts are decimal strings to preserve integers

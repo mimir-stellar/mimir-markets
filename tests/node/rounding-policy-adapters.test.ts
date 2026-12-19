@@ -49,7 +49,7 @@ test("versioned preview decodes the shared atomic fixture through the generated 
     return { result: options.parseResultXdr(encoded) } as AssembledTransaction<unknown>;
   });
   assert.deepEqual(await quoteChallengerPayoutVersioned(7, challenger, 1), {
-    roundingPolicyVersion: 1, gross: 2.0132013, fee: 0.00002, net: 2.0131813, claimed: false,
+    roundingPolicyVersion: 1, gross: 20132013n, fee: 200n, net: 20131813n, claimed: false,
   });
   assert.equal(fakeBuild.mock.callCount(), 1);
 });

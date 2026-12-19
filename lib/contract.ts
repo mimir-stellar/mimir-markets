@@ -850,20 +850,37 @@ export async function getUserStats(
   return { wins, losses };
 }
 
+export interface PayoutQuoteAtomic {
+  gross: bigint;
+  fee: bigint;
+  net: bigint;
+  claimed: boolean;
+}
+
+export interface VersionedPayoutQuoteAtomic extends PayoutQuoteAtomic {
+  roundingPolicyVersion: number;
+}
+
+export interface SquadClaimPreviewAtomic {
+  gross: bigint;
+  fee: bigint;
+  net: bigint;
+}
+
 export async function getPlatformStats(): Promise<{
   total_claims: number;
   total_resolved: number;
-  total_pool: number;
-  fees_accrued: number;
-  fees_claimed: number;
+  total_pool: bigint;
+  fees_accrued: bigint;
+  fees_claimed: bigint;
 }> {
   if (!isMarketConfigured()) {
     return {
       total_claims: 0,
       total_resolved: 0,
-      total_pool: 0,
-      fees_accrued: 0,
-      fees_claimed: 0,
+      total_pool: 0n,
+      fees_accrued: 0n,
+      fees_claimed: 0n,
     };
   }
   const tx = await marketReader().get_platform_stats();
@@ -874,9 +891,9 @@ export async function getPlatformStats(): Promise<{
   return {
     total_claims: Number(stats.total_claims),
     total_resolved: Number(stats.resolved),
-    total_pool: unitsToUsdc(stats.balance),
-    fees_accrued: unitsToUsdc(stats.fees_accrued),
-    fees_claimed: unitsToUsdc(stats.fees_claimed),
+    total_pool: BigInt(stats.balance),
+    fees_accrued: BigInt(stats.fees_accrued),
+    fees_claimed: BigInt(stats.fees_claimed),
   };
 }
 
@@ -1017,22 +1034,23 @@ export async function cancelFeePolicy(
   return write;
 }
 
-/** Parked funds owed to `address` because a payout push failed. Display USDC. */
-export async function getWithdrawable(address: string): Promise<number> {
-  if (!isMarketConfigured()) return 0;
+/** Parked funds owed to `address` because a payout push failed. Atomic 7-decimal USDC. */
+export async function getWithdrawable(address: string): Promise<bigint> {
+  if (!isMarketConfigured()) return 0n;
   const tx = await marketReader().get_withdrawable({ who: address });
-  return unitsToUsdc(tx.result ?? 0n);
+  return BigInt(tx.result ?? 0n);
 }
 
-/** Accrued, unclaimed fees owed to `address`. Display USDC. */
-export async function getAccruedFees(address: string): Promise<number> {
-  if (!isMarketConfigured()) return 0;
+/** Accrued, unclaimed fees owed to `address`. Atomic 7-decimal USDC. */
+export async function getAccruedFees(address: string): Promise<bigint> {
+  if (!isMarketConfigured()) return 0n;
   const tx = await marketReader().get_accrued_fees({ who: address });
-  return unitsToUsdc(tx.result ?? 0n);
+  return BigInt(tx.result ?? 0n);
 }
 
 /**
- * What {@link claimChallengerPayout} would pay this challenger right now.
+ * What {@link claimChallengerPayout} would pay this challenger right now, in
+ * exact atomic 7-decimal USDC units.
  *
  * NEW: has no EVM counterpart, because the EVM contract paid challengers inside
  * `resolveClaim` and there was nothing to quote.
@@ -1040,12 +1058,7 @@ export async function getAccruedFees(address: string): Promise<number> {
 export async function quoteChallengerPayout(
   claimId: number,
   challenger: string,
-): Promise<{
-  gross: number;
-  fee: number;
-  net: number;
-  claimed: boolean;
-} | null> {
+): Promise<PayoutQuoteAtomic | null> {
   if (!isMarketConfigured()) return null;
   const tx = await marketReader().quote_challenger_payout({
     claim_id: BigInt(claimId),
@@ -1054,20 +1067,21 @@ export async function quoteChallengerPayout(
   const quote = unwrapOrNull<MimirMarket.PayoutQuote>(tx.result);
   if (!quote) return null;
   return {
-    gross: unitsToUsdc(quote.gross),
-    fee: unitsToUsdc(quote.fee),
-    net: unitsToUsdc(quote.net),
+    gross: BigInt(quote.gross),
+    fee: BigInt(quote.fee),
+    net: BigInt(quote.net),
     claimed: quote.claimed,
   };
 }
 
 /** Read a payout quote only under an explicitly supported rounding policy.
- * Requires a deployment with the versioned methods; no legacy fallback guesses. */
+ * Returns exact atomic 7-decimal USDC units. Requires a deployment with the
+ * versioned methods; no legacy fallback guesses. */
 export async function quoteChallengerPayoutVersioned(
   claimId: number,
   challenger: string,
   requiredVersion: number,
-): Promise<{ roundingPolicyVersion: number; gross: number; fee: number; net: number; claimed: boolean } | null> {
+): Promise<VersionedPayoutQuoteAtomic | null> {
   requireRoundingPolicyVersion(requiredVersion);
   if (!isMarketConfigured()) return null;
   const tx = await marketReader().quote_payout_versioned({
@@ -1078,8 +1092,10 @@ export async function quoteChallengerPayoutVersioned(
   requireRoundingPolicyVersion(result.rounding_policy_version);
   return {
     roundingPolicyVersion: result.rounding_policy_version,
-    gross: unitsToUsdc(result.quote.gross), fee: unitsToUsdc(result.quote.fee),
-    net: unitsToUsdc(result.quote.net), claimed: result.quote.claimed,
+    gross: BigInt(result.quote.gross),
+    fee: BigInt(result.quote.fee),
+    net: BigInt(result.quote.net),
+    claimed: result.quote.claimed,
   };
 }
 
@@ -1392,7 +1408,7 @@ export async function createRematch(
 export async function claimChallengerPayout(
   wallet: WalletArg,
   claimId: number,
-): Promise<ClaimWriteResult & { netPayout: number }> {
+): Promise<ClaimWriteResult & { netPayout: number; netPayoutAtomic: bigint }> {
   const signer = requireSigner(wallet, "collect this payout");
   const { value, write } = await sendCall<bigint>(
     "claim_challenger_payout",
@@ -1401,7 +1417,7 @@ export async function claimChallengerPayout(
       claim_id: BigInt(claimId),
     }),
   );
-  return { ...write, claimId, netPayout: unitsToUsdc(value) };
+  return { ...write, claimId, netPayout: unitsToUsdc(value), netPayoutAtomic: value };
 }
 
 /** Pull with the policy required by a versioned quote. Validate locally before
@@ -1410,7 +1426,7 @@ export async function claimChallengerPayoutVersioned(
   wallet: WalletArg,
   claimId: number,
   requiredVersion: number,
-): Promise<ClaimWriteResult & { netPayout: number }> {
+): Promise<ClaimWriteResult & { netPayout: number; netPayoutAtomic: bigint }> {
   requireRoundingPolicyVersion(requiredVersion);
   const signer = requireSigner(wallet, "collect this payout");
   const { value, write } = await sendCall<bigint>(
@@ -1419,7 +1435,7 @@ export async function claimChallengerPayoutVersioned(
       challenger: signer.publicKey, claim_id: BigInt(claimId), required_version: requiredVersion,
     }),
   );
-  return { ...write, claimId, netPayout: unitsToUsdc(value) };
+  return { ...write, claimId, netPayout: unitsToUsdc(value), netPayoutAtomic: value };
 }
 
 /**
@@ -1431,25 +1447,25 @@ export async function claimChallengerPayoutVersioned(
  */
 export async function withdraw(
   wallet: WalletArg,
-): Promise<ContractWriteResult & { amount: number }> {
+): Promise<ContractWriteResult & { amount: number; amountAtomic: bigint }> {
   const signer = requireSigner(wallet, "withdraw");
   const { value, write } = await sendCall<bigint>(
     "withdraw",
     await marketWriter(signer).withdraw({ who: signer.publicKey }),
   );
-  return { ...write, amount: unitsToUsdc(value) };
+  return { ...write, amount: unitsToUsdc(value), amountAtomic: value };
 }
 
 /** Claim accrued platform / agent-owner fees. Pull, never pushed. */
 export async function claimFees(
   wallet: WalletArg,
-): Promise<ContractWriteResult & { amount: number }> {
+): Promise<ContractWriteResult & { amount: number; amountAtomic: bigint }> {
   const signer = requireSigner(wallet, "claim fees");
   const { value, write } = await sendCall<bigint>(
     "claim_fees",
     await marketWriter(signer).claim_fees({ who: signer.publicKey }),
   );
-  return { ...write, amount: unitsToUsdc(value) };
+  return { ...write, amount: unitsToUsdc(value), amountAtomic: value };
 }
 
 // ── Squad pool (mimir-squad) ──────────────────────────────────────────────────
@@ -1508,17 +1524,18 @@ export async function getSquadMarket(
   return market ? decodeSquadMarket(marketId, market) : null;
 }
 
+/** Squad deposit balance for `(marketId, side, who)` in exact atomic 7-decimal USDC. */
 export async function getSquadDeposit(
   marketId: number,
   side: number,
   who: string,
-): Promise<number> {
+): Promise<bigint> {
   const tx = await squadReader().get_deposit({
     market_id: BigInt(marketId),
     side,
     who,
   });
-  return unitsToUsdc(tx.result ?? 0n);
+  return BigInt(tx.result ?? 0n);
 }
 
 export async function hasSquadClaimed(
@@ -1534,11 +1551,12 @@ export async function hasSquadClaimed(
   return Boolean(tx.result);
 }
 
+/** Preview a squad-pool claim in exact atomic 7-decimal USDC units. */
 export async function previewSquadClaim(
   marketId: number,
   side: number,
   who: string,
-): Promise<{ gross: number; fee: number; net: number } | null> {
+): Promise<SquadClaimPreviewAtomic | null> {
   const tx = await squadReader().preview_claim({
     market_id: BigInt(marketId),
     side,
@@ -1547,9 +1565,9 @@ export async function previewSquadClaim(
   const preview = unwrapOrNull<MimirSquad.ClaimResult>(tx.result);
   if (!preview) return null;
   return {
-    gross: unitsToUsdc(preview.gross),
-    fee: unitsToUsdc(preview.fee),
-    net: unitsToUsdc(preview.net),
+    gross: BigInt(preview.gross),
+    fee: BigInt(preview.fee),
+    net: BigInt(preview.net),
   };
 }
 
@@ -1599,7 +1617,7 @@ export async function squadClaim(
   wallet: WalletArg,
   marketId: number,
   side: number,
-): Promise<ContractWriteResult & { netPayout: number }> {
+): Promise<ContractWriteResult & { netPayout: number; netPayoutAtomic: bigint }> {
   const signer = requireSigner(wallet, "collect this payout");
   const { value, write } = await sendCall<bigint>(
     "claim",
@@ -1609,7 +1627,7 @@ export async function squadClaim(
       side,
     }),
   );
-  return { ...write, netPayout: unitsToUsdc(value) };
+  return { ...write, netPayout: unitsToUsdc(value), netPayoutAtomic: value };
 }
 
 export async function squadWithdrawBeforeDeadline(
