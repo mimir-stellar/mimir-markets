@@ -43,7 +43,7 @@ import { requireAnyLLMKey, applyWorkerGeminiKey } from "../../lib/agent-bootstra
 import { BATCH_GET_CLAIMS_MAX, batchGetClaims, getClaimCount, readClaimRaw } from "../../lib/contract";
 import { readAgentBalances } from "../../lib/agent-wallets";
 import { STELLAR_NETWORK, requireMarketContractId } from "../../lib/stellar";
-import { unitsToUsdc } from "../../lib/usdc";
+import { formatAtomicUsdc } from "../../lib/usdc";
 import { reportingPoll, runWorkerLoop } from "../../lib/ops/heartbeat";
 import { resolvePollJitterMs } from "../../lib/ops/poll-jitter";
 import {
@@ -75,14 +75,13 @@ import {
 import { runPersonaForClaim } from "./shared/persona-runner";
 import { pruneEvidenceCache } from "./shared/evidence-cache";
 import {
-  buyPeerReasoning,
-  substantivePeerReads,
+  buyPeerReasoningDetailed,
   claimStatementDigest,
   peerReasoningCacheKey,
   prunePeerReasoningCache,
 } from "./shared/peer-reasoning";
 import { toClaimOnChain } from "./shared/types";
-import { parseCouncilConfig } from "./shared/config";
+import { createPeerReadCycleBudget, parseCouncilConfig } from "./shared/config";
 import { maxAgeForCategory } from "./shared/evidence-freshness";
 import type {
   ClaimOnChain,
@@ -115,10 +114,11 @@ const MAX_CLAIMS_PER_CYCLE = CONFIG.maxClaimsPerCycle;
 const DECISION_DELAY_MS    = CONFIG.decisionDelayMs;
 const PEER_READS_ENABLED   = process.env.COUNCIL_PEER_READS === "1";
 const PEER_READS_BASE_URL  = process.env.MIMIR_BASE_URL ?? "http://localhost:3000";
-const PEER_READS_PER_PERSONA = CONFIG.peerReadsPerPersona;
-const PEER_READ_DELAY_MS   = CONFIG.peerReadDelayMs;
-const PEER_READ_CAP_USDC   = CONFIG.peerReadCapUsdc;
-const CONTRACT_ID          = requireMarketContractId();
+const PEER_READS_PER_PERSONA     = CONFIG.peerReadsPerPersona;
+const PEER_READ_DELAY_MS         = CONFIG.peerReadDelayMs;
+const PEER_READ_CAP_UNITS        = CONFIG.peerReadCapUnits;
+const PEER_READ_CYCLE_CAP_UNITS  = CONFIG.peerReadCycleCapUnits;
+const CONTRACT_ID                = requireMarketContractId();
 
 // ── Env guard ─────────────────────────────────────────────────────────────────
 requireAnyLLMKey();
@@ -277,37 +277,65 @@ async function poll(): Promise<void> {
   }
 
   let stakesThisCycle = 0;
+  const peerReadBudget = createPeerReadCycleBudget(
+    PEER_READ_CAP_UNITS,
+    PEER_READ_CYCLE_CAP_UNITS,
+  );
+  let cycleCapExhaustedLogged = false;
 
   for (const persona of ALL_ACTIVE) {
     for (const claim of claims) {
       try {
         if (PEER_READS_ENABLED && PEER_READS_PER_PERSONA > 0) {
-          const digest = claimStatementDigest(claim);
-          const reads = substantivePeerReads(await buyPeerReasoning({
-            buyer: persona,
-            activePersonas: ALL_ACTIVE,
-            claimId: claim.id,
-            baseUrl: PEER_READS_BASE_URL,
-            readsPerPersona: PEER_READS_PER_PERSONA,
-            capUsdc: PEER_READ_CAP_USDC,
-            delayMs: PEER_READ_DELAY_MS,
-            statementDigest: digest,
-            claim,
-          }));
-          if (reads.length > 0) {
-            const formattedReads = reads.map(
-              (read) => `${read.sellerName}: ${read.reasoning}`,
-            );
-            peerReasoning.set(peerReasoningCacheKey(claim.id, persona.slug, digest), formattedReads);
-            peerReasoning.set(`${claim.id}:${persona.slug}`, formattedReads);
-            const paidUsdc = reads.reduce(
-              (sum, read) => sum + unitsToUsdc(BigInt(read.pricePaidUnits ?? "0")),
-              0,
-            );
-            console.log(
-              `[council:${persona.slug}] bought ${reads.length} peer read(s) for claim #${claim.id} ` +
-              `(${paidUsdc.toFixed(6)} USDC)`,
-            );
+          const personaBudgetUnits = peerReadBudget.budgetForPersona();
+          if (personaBudgetUnits <= 0n) {
+            if (!cycleCapExhaustedLogged) {
+              cycleCapExhaustedLogged = true;
+              console.log(
+                `[council] peer-read cycle cap reached ` +
+                `(spent=${formatAtomicUsdc(peerReadBudget.spentUnits())} USDC / ` +
+                `cap=${formatAtomicUsdc(peerReadBudget.cycleCapUnits)} USDC, ` +
+                `remaining=${formatAtomicUsdc(peerReadBudget.remainingCycleUnits())} USDC) — ` +
+                `skipping further peer reads this cycle.`,
+              );
+            }
+          } else {
+            const digest = claimStatementDigest(claim);
+            const outcome = await buyPeerReasoningDetailed({
+              buyer: persona,
+              activePersonas: ALL_ACTIVE,
+              claimId: claim.id,
+              baseUrl: PEER_READS_BASE_URL,
+              readsPerPersona: PEER_READS_PER_PERSONA,
+              capUnits: personaBudgetUnits,
+              delayMs: PEER_READ_DELAY_MS,
+              statementDigest: digest,
+              claim,
+            });
+            const remainingCycleUnits = peerReadBudget.recordSpend(outcome.totalPaidUnits);
+            if (outcome.reads.length > 0) {
+              const formattedReads = outcome.reads.map(
+                (read) => `${read.sellerName}: ${read.reasoning}`,
+              );
+              peerReasoning.set(peerReasoningCacheKey(claim.id, persona.slug, digest), formattedReads);
+              peerReasoning.set(`${claim.id}:${persona.slug}`, formattedReads);
+            }
+            if (outcome.reads.length > 0 || outcome.totalPaidUnits > 0n) {
+              console.log(
+                `[council:${persona.slug}] bought ${outcome.reads.length} peer read(s) for claim #${claim.id} ` +
+                `(${formatAtomicUsdc(outcome.totalPaidUnits)} USDC; ` +
+                `cycle budget remaining: ${formatAtomicUsdc(remainingCycleUnits)} USDC)`,
+              );
+            }
+            if (peerReadBudget.isExhausted() && !cycleCapExhaustedLogged) {
+              cycleCapExhaustedLogged = true;
+              console.log(
+                `[council] peer-read cycle cap reached ` +
+                `(spent=${formatAtomicUsdc(peerReadBudget.spentUnits())} USDC / ` +
+                `cap=${formatAtomicUsdc(peerReadBudget.cycleCapUnits)} USDC, ` +
+                `remaining=0 USDC) — stopping further peer reads this cycle.`,
+              );
+            }
           }
         }
         const receipt = await withBackoff("council", () => runPersonaForClaim(persona, claim, ctx), {
@@ -349,6 +377,10 @@ async function main(): Promise<void> {
   console.log(`  Max claims/cycle: ${MAX_CLAIMS_PER_CYCLE}`);
   console.log(`  Decision gap   : ${DECISION_DELAY_MS / 1000}s`);
   console.log(`  Peer reads     : ${PEER_READS_ENABLED ? `${PEER_READS_PER_PERSONA}/persona via ${PEER_READS_BASE_URL}` : "off"}`);
+  console.log(
+    `  Peer read caps : ${formatAtomicUsdc(PEER_READ_CAP_UNITS)} USDC/persona · ` +
+    `${formatAtomicUsdc(PEER_READ_CYCLE_CAP_UNITS)} USDC/cycle`,
+  );
   console.log(`  Peer read gap  : ${PEER_READ_DELAY_MS / 1000}s`);
   console.log(`  Poll every     : ${POLL_INTERVAL_MS / 1000}s`);
   console.log(`  Poll jitter    : ±${(POLL_JITTER_MS / 1000).toFixed(1)}s`);

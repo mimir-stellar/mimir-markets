@@ -1186,7 +1186,13 @@ export interface BuyPeerReasoningArgs {
   claimId: number;
   baseUrl: string;
   readsPerPersona: number;
-  capUsdc: number;
+  /**
+   * Per-pass spend cap in exact atomic 7-decimal USDC units (preferred).
+   * When omitted, falls back to `capUsdc` converted via `usdcToUnits`.
+   */
+  capUnits?: bigint;
+  /** Display-unit USDC cap retained for backward-compatible callers/tests. */
+  capUsdc?: number;
   delayMs: number;
   policyRevision?: string;
   /**
@@ -1290,7 +1296,15 @@ export async function buyPeerReasoningDetailed(
 }
 
 async function runPeerReasoningPass(args: BuyPeerReasoningArgs): Promise<PeerReasoningPass> {
-  const capUnits = usdcToUnits(args.capUsdc);
+  const capUnits =
+    args.capUnits !== undefined
+      ? args.capUnits
+      : args.capUsdc !== undefined
+        ? usdcToUnits(args.capUsdc)
+        : 0n;
+  if (capUnits < 0n) {
+    throw new Error("Invalid USDC cap: must not be negative");
+  }
   const empty: PeerReasoningPass = {
     outcomes: [],
     outages: [],
@@ -1298,7 +1312,7 @@ async function runPeerReasoningPass(args: BuyPeerReasoningArgs): Promise<PeerRea
     remainingUnits: capUnits,
     totalPaidUnits: 0n,
   };
-  if (args.readsPerPersona <= 0) return empty;
+  if (args.readsPerPersona <= 0 || capUnits <= 0n) return empty;
 
   const statementDigest =
     args.statementDigest ?? (args.claim ? claimStatementDigest(args.claim) : undefined);
