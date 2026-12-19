@@ -6,7 +6,7 @@ Contributor quick start for this repository. This guide covers the common iterat
 
 This repo pins its toolchains so that local and CI environments match.
 
-- **Node.js+** — use the version in [`.nvmrc`](.nvmrc). If you use [nvm](https://github.com/nvm-sh/nvm), run `nvm use` in the repo root.
+- **Node.js 22+** — use the version in [`.nvmrc`](.nvmrc). If you use [nvm](https://github.com/nvm-sh/nvm), run `nvm use` in the repo root.
 - **Rust** — use the toolchain in [`rust-toolchain.toml`](rust-toolchain.toml). If you use [rustup](https://rustup.rs/), `rustup show` should report the pinned version and `rustup toolchain install` will fetch it if needed.
 
 ## Install
@@ -113,3 +113,17 @@ Rename the conflicting paths in Git and rerun the check.
 - Keep the change focused on the issue being fixed; avoid unrelated refactors.
 - Link the PR to the issue with `Closes #<issue>`.
 - List the commands you ran and verified in the PR description.
+
+## Environment doctor
+
+Before running the web app or any worker locally, check `.env.local` with the
+environment doctor (`lib/env-doctor.ts`, CLI in `scripts/doctor.ts`). It
+validates Stellar address/seed/contract-id shapes, network passphrase pairs and
+shared-secret strength, and reports problems by variable name without ever
+printing a value:
+
+```bash
+npx tsx scripts/doctor.ts
+```
+
+See `docs/STELLAR_NETWORK.md` for the checked variables and exit behaviour.
