@@ -1067,6 +1067,7 @@ Every env var lives in `.env.example`. Quick reference:
 | `COUNCIL_POLL_INTERVAL_MS`        | council (worker)         | Cycle interval (default `180000` = 3 min)                                           |
 | `COUNCIL_MAX_CLAIMS`              | council (worker)         | Max claims per cycle, deadline-sorted (default 1). Raise only with paid quota.     |
 | `COUNCIL_DECISION_DELAY_MS`       | council (worker)         | Delay between persona decisions/stakes; default `30000`                            |
+| `COUNCIL_PERSONA_DEADLINE_MS`     | council (worker)         | Per-persona deadline for peer reads + evaluation in ms; default `60000` (`0` = off) |
 | `COUNCIL_LLM_THROTTLE_MS`         | council (worker)         | Min ms between LLM calls (default 8000)                                             |
 | `COUNCIL_PEER_READS`              | council (worker)         | `1` lets personas buy other personas' reasoning over x402 before deciding          |
 | `COUNCIL_PEER_READS_PER_PERSONA`  | council (worker)         | Peer reads bought before each persona decision; default `2`                         |

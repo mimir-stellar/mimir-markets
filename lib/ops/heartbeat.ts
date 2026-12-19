@@ -25,8 +25,10 @@ import { currentTraceId, endSpan, mintTraceId, runWithTrace, startSpan } from ".
 import { jitteredIntervalMs } from "./poll-jitter";
 
 import {
+  councilCycleDetail,
   decodeHeartbeat,
   encodeHeartbeat,
+  isCouncilCycleSummary,
   MONITORED_WORKERS,
   traderCycleDetail,
   type MonitoredWorker,
@@ -122,8 +124,11 @@ export async function reportingPoll(
      * swallows per-item errors and would otherwise beat as healthy.
      */
     errorFrom?: (result: unknown) => unknown;
+    /** Override the heartbeat writer (for tests). */
+    beatFn?: typeof beat;
   } = {},
 ): Promise<void> {
+  const writeBeat = opts.beatFn ?? beat;
   const traceId = mintTraceId();
   await runWithTrace({ traceId, source: "generated", worker }, async () => {
     const span = startSpan(`${worker}.cycle`, {
@@ -140,7 +145,7 @@ export async function reportingPoll(
         // `cancelled`, not `ok`: the cycle produced no work, and a graph that
         // counted a paused cycle as a successful one would hide an incident.
         endSpan(span, { status: "cancelled", attributes: { paused_by: via } });
-        await beat(worker, { intervalSec });
+        await writeBeat(worker, { intervalSec });
         return;
       }
     }
@@ -154,10 +159,10 @@ export async function reportingPoll(
           derived,
         );
         endSpan(span, { error: derived });
-        await beat(worker, { error: derived, intervalSec, detail: detailOf(result) });
+        await writeBeat(worker, { error: derived, intervalSec, detail: detailOf(result) });
       } else {
         endSpan(span, { status: "ok" });
-        await beat(worker, { intervalSec, detail: detailOf(result) });
+        await writeBeat(worker, { intervalSec, detail: detailOf(result) });
       }
     } catch (err) {
       console.error(
@@ -165,7 +170,7 @@ export async function reportingPoll(
         err,
       );
       endSpan(span, { error: err });
-      await beat(worker, { error: err, intervalSec });
+      await writeBeat(worker, { error: err, intervalSec });
     }
   });
 }
@@ -317,12 +322,15 @@ export async function runWorkerLoop(opts: RunWorkerLoopOptions): Promise<void> {
  * Kept narrow so a worker returning a large payload cannot bloat the row.
  */
 /**
- * Heartbeat detail for a cycle result. Only a trader cycle summary is surfaced:
- * the detail is shown on the public `/api/health`, so an arbitrary poll result
- * object must never be echoed there.
+ * Heartbeat detail for a cycle result. Only known worker cycle summaries
+ * (trader and council) are surfaced: the detail is shown on the public
+ * `/api/health`, so an arbitrary poll result object must never be echoed there.
  */
 function detailOf(result: unknown): string | undefined {
   if (!result || typeof result !== "object") return undefined;
+  if (isCouncilCycleSummary(result)) {
+    return councilCycleDetail(result);
+  }
   const r = result as Partial<Record<keyof TraderCycleSummary, unknown>>;
   const keys = ["personasRun", "stakes", "skips", "failures", "missingKeySkips"] as const;
   if (!keys.every((k) => typeof r[k] === "number")) return undefined;
