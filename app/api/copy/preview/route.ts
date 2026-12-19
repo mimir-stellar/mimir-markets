@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer";
 import { buildCopyExecutionDryRun, type CopyDryRunContext } from "@/lib/copy-execution-dry-run";
 import { validateCopyPermission, type CopyPermission, type CopySignal } from "@/lib/copy-trading";
+import { clientIpFrom } from "@/lib/api/origin";
 import { authorizeRequest } from "@/lib/api/policy";
 
 export const dynamic = "force-dynamic";
@@ -123,7 +124,7 @@ function parsePreviewInput(value: unknown, now: number): {
 export async function POST(req: Request): Promise<Response> {
   const gate = await authorizeRequest("public_read", {
     route: "/api/copy/preview",
-    ip: req.headers.get("x-real-ip") ?? req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? undefined,
+    ip: clientIpFrom(req.headers),
   });
   if (!gate.allowed) return Response.json({ error: gate.error }, { status: 429, headers: { "cache-control": "no-store" } });
   let input: unknown;
