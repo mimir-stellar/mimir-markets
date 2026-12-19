@@ -39,8 +39,9 @@ test("performance CSV neutralizes formula text and leading tab or carriage retur
       question: "=2+2",
       category: "\tSUM(1,1)",
       state: "\rCMD",
-      outcome: "+1",
-      role: "@SUM(1)",
+      // deliberately invalid values: this test checks CSV formula neutralization
+      outcome: "+1" as AgentTradeResult["outcome"],
+      role: "@SUM(1)" as AgentTradeResult["role"],
     }),
   ]);
 

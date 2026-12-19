@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test, { type Test, beforeEach, afterEach } from "node:test";
+import test, { type TestContext, beforeEach, afterEach } from "node:test";
 
 import { evaluateClaimAsPersona, type PersonaVerdict } from "../../agents/council/shared/persona-llm";
 import type { PersonaSpec } from "../../agents/council/personas";
@@ -57,7 +57,7 @@ function testClaim(overrides: Partial<ClaimOnChain> = {}): ClaimOnChain {
 /** Canned text the stubbed Gemini model returns. Set before each call. */
 let cannedLlmText = "";
 
-function stubModel(t: Test, text: string): void {
+function stubModel(t: TestContext, text: string): void {
   cannedLlmText = text;
   t.mock.method(globalThis, "fetch", async () =>
     new Response(
@@ -67,7 +67,7 @@ function stubModel(t: Test, text: string): void {
   );
 }
 
-function failingFetch(t: Test): void {
+function failingFetch(t: TestContext): void {
   t.mock.method(globalThis, "fetch", async () => {
     throw new Error("ECONNREFUSED: api.generativelanguage.googleapis.com");
   });
@@ -100,7 +100,7 @@ test("evaluateClaimAsPersona: valid JSON returns the parsed verdict", async (t) 
     explanation: "The evidence clearly supports Side A.",
   }));
 
-  const result = await evaluateClaimAsPersona(testPersona(), testClaim());
+  const result = await evaluateClaimAsPersona(testPersona(), testClaim(), "");
   assert.equal(result.verdict, "CREATOR_WINS");
   assert.equal(result.confidence, 85);
   assert.equal(result.explanation, "The evidence clearly supports Side A.");
@@ -109,7 +109,7 @@ test("evaluateClaimAsPersona: valid JSON returns the parsed verdict", async (t) 
 test("evaluateClaimAsPersona: all four verdicts parse successfully", async (t) => {
   for (const verdict of ["CREATOR_WINS", "CHALLENGERS_WIN", "DRAW", "UNRESOLVABLE"] as const) {
     stubModel(t, JSON.stringify({ verdict, confidence: 75, explanation: "ok" }));
-    const result = await evaluateClaimAsPersona(testPersona(), testClaim());
+    const result = await evaluateClaimAsPersona(testPersona(), testClaim(), "");
     assert.equal(result.verdict, verdict);
     assert.equal(result.confidence, 75);
   }
@@ -123,7 +123,7 @@ test("evaluateClaimAsPersona: fenced JSON in markdown code block is extracted", 
   });
   stubModel(t, `Here is my verdict:\n\`\`\`json\n${payload}\n\`\`\`\nHope that helps.`);
 
-  const result = await evaluateClaimAsPersona(testPersona(), testClaim());
+  const result = await evaluateClaimAsPersona(testPersona(), testClaim(), "");
   assert.equal(result.verdict, "CHALLENGERS_WIN");
   assert.equal(result.confidence, 72);
 });
@@ -133,56 +133,56 @@ test("evaluateClaimAsPersona: fenced JSON in markdown code block is extracted", 
 test("evaluateClaimAsPersona: missing verdict field abstains instead of throwing", async (t) => {
   stubModel(t, JSON.stringify({ confidence: 80, explanation: "ok" }));
 
-  const result = await evaluateClaimAsPersona(testPersona(), testClaim());
+  const result = await evaluateClaimAsPersona(testPersona(), testClaim(), "");
   assertAbstain(result, "missing-verdict");
 });
 
 test("evaluateClaimAsPersona: verdict field is a number abstains instead of throwing", async (t) => {
   stubModel(t, JSON.stringify({ verdict: 1, confidence: 80, explanation: "ok" }));
 
-  const result = await evaluateClaimAsPersona(testPersona(), testClaim());
+  const result = await evaluateClaimAsPersona(testPersona(), testClaim(), "");
   assertAbstain(result, "verdict-is-number");
 });
 
 test("evaluateClaimAsPersona: invalid verdict string abstains instead of throwing", async (t) => {
   stubModel(t, JSON.stringify({ verdict: "SIDE_A", confidence: 80, explanation: "x" }));
 
-  const result = await evaluateClaimAsPersona(testPersona(), testClaim());
+  const result = await evaluateClaimAsPersona(testPersona(), testClaim(), "");
   assertAbstain(result, "invalid-verdict");
 });
 
 test("evaluateClaimAsPersona: wrong-case verdict abstains instead of throwing", async (t) => {
   stubModel(t, JSON.stringify({ verdict: "creator_wins", confidence: 80, explanation: "x" }));
 
-  const result = await evaluateClaimAsPersona(testPersona(), testClaim());
+  const result = await evaluateClaimAsPersona(testPersona(), testClaim(), "");
   assertAbstain(result, "wrong-case-verdict");
 });
 
 test("evaluateClaimAsPersona: prose with no JSON abstains instead of throwing", async (t) => {
   stubModel(t, "Based on the evidence, the creator clearly wins.");
 
-  const result = await evaluateClaimAsPersona(testPersona(), testClaim());
+  const result = await evaluateClaimAsPersona(testPersona(), testClaim(), "");
   assertAbstain(result, "prose-no-json");
 });
 
 test("evaluateClaimAsPersona: empty response abstains instead of throwing", async (t) => {
   stubModel(t, "");
 
-  const result = await evaluateClaimAsPersona(testPersona(), testClaim());
+  const result = await evaluateClaimAsPersona(testPersona(), testClaim(), "");
   assertAbstain(result, "empty-response");
 });
 
 test("evaluateClaimAsPersona: truncated JSON abstains instead of throwing", async (t) => {
   stubModel(t, '{"verdict":"CREATOR_WINS","confidence":85,"explanation":"The evidence sho');
 
-  const result = await evaluateClaimAsPersona(testPersona(), testClaim());
+  const result = await evaluateClaimAsPersona(testPersona(), testClaim(), "");
   assertAbstain(result, "truncated-json");
 });
 
 test("evaluateClaimAsPersona: LLM dependency failure abstains instead of throwing", async (t) => {
   failingFetch(t);
 
-  const result = await evaluateClaimAsPersona(testPersona(), testClaim());
+  const result = await evaluateClaimAsPersona(testPersona(), testClaim(), "");
   assertAbstain(result, "dependency-failure");
   assert.ok(result.explanation.includes("dependency-failure"), `expected dependency-failure detail, got: ${result.explanation}`);
 });
@@ -196,7 +196,7 @@ test("evaluateClaimAsPersona: out-of-range high confidence is clamped to 100", a
     explanation: "Very confident.",
   }));
 
-  const result = await evaluateClaimAsPersona(testPersona(), testClaim());
+  const result = await evaluateClaimAsPersona(testPersona(), testClaim(), "");
   assert.equal(result.verdict, "CREATOR_WINS");
   assert.equal(result.confidence, 100);
 });
@@ -208,7 +208,7 @@ test("evaluateClaimAsPersona: out-of-range low confidence is clamped to 0", asyn
     explanation: "Uncertain.",
   }));
 
-  const result = await evaluateClaimAsPersona(testPersona(), testClaim());
+  const result = await evaluateClaimAsPersona(testPersona(), testClaim(), "");
   assert.equal(result.verdict, "DRAW");
   assert.equal(result.confidence, 0);
 });
@@ -216,7 +216,7 @@ test("evaluateClaimAsPersona: out-of-range low confidence is clamped to 0", asyn
 test("evaluateClaimAsPersona: missing confidence defaults to 50", async (t) => {
   stubModel(t, JSON.stringify({ verdict: "UNRESOLVABLE", explanation: "no data" }));
 
-  const result = await evaluateClaimAsPersona(testPersona(), testClaim());
+  const result = await evaluateClaimAsPersona(testPersona(), testClaim(), "");
   assert.equal(result.verdict, "UNRESOLVABLE");
   assert.equal(result.confidence, 50);
 });
@@ -228,7 +228,7 @@ test("evaluateClaimAsPersona: non-integer confidence is rounded", async (t) => {
     explanation: "Rounded.",
   }));
 
-  const result = await evaluateClaimAsPersona(testPersona(), testClaim());
+  const result = await evaluateClaimAsPersona(testPersona(), testClaim(), "");
   assert.equal(result.confidence, 78);
 });
 
@@ -246,7 +246,7 @@ test("evaluateClaimAsPersona: retries once and succeeds on the second attempt", 
     );
   });
 
-  const result = await evaluateClaimAsPersona(testPersona(), testClaim());
+  const result = await evaluateClaimAsPersona(testPersona(), testClaim(), "");
   assert.equal(result.verdict, "CREATOR_WINS");
   assert.equal(result.confidence, 82);
   assert.equal(calls, 2);
