@@ -13,19 +13,9 @@
 
 import { getRevenueSummary } from "@/lib/paid-revenue";
 import { authorizeRequest } from "@/lib/api/policy";
+import { clientIpFrom } from "@/lib/api/origin";
 
 export const dynamic = "force-dynamic";
-
-function clientIp(req: Request): string {
-  const xff = req.headers.get("x-forwarded-for");
-  if (xff) {
-    const first = xff.split(",")[0]?.trim();
-    if (first) return first;
-  }
-  const real = req.headers.get("x-real-ip");
-  if (real) return real.trim();
-  return "unknown";
-}
 
 export async function GET(req: Request): Promise<Response> {
   const url = new URL(req.url);
@@ -36,7 +26,7 @@ export async function GET(req: Request): Promise<Response> {
 
   const auth = await authorizeRequest("public_read", {
     route: "/api/payments/revenue",
-    ip: clientIp(req),
+    ip: clientIpFrom(req.headers),
   });
   if (auth) {
     // Over-limit callers get the tier's 429 (including its rate-limit
