@@ -901,6 +901,8 @@ npm run smoke:browser -- --filter boot       # run only the boot spec
 
 Mimir exposes a public, unauthenticated, privacy-safe operational status endpoint at `/api/health/status` (and an operational status reference on `/api/health`). It provides unified telemetry on deployment state, artifact provenance, capability pause flags, and health alarms without requiring production secrets.
 
+`/api/health` collects its dependency probes (database heartbeat/sync/backlog reads, dependency failure windows, agent balance reads) in parallel under one overall deadline (`HEALTH_PROBE_DEADLINE_MS`, default 2500 ms), so a single hung dependency cannot stall the response. A probe group that misses the deadline is reported as degraded — a `warn` alarm with id `probe.<group>.deadline`, listed in the response's `timedOutProbes` — never as healthy measurements and never as missing-row critical alarms, and the endpoint keeps returning HTTP 200 because a degraded probe is not an outage.
+
 **Core guarantees:**
 - **Chain-first accounting:** Soroban contracts and Stellar ledgers are authoritative for all funds and settlements. The Postgres database is an idempotent read-index projection.
 - **Fail-closed posture:** Missing database configuration, missing contract StrKeys in release mode, or unpinned/corrupted artifact digests elevate the status to `critical` and return HTTP 503, preventing silent bypass of money or deployment controls.
@@ -1035,6 +1037,7 @@ Every env var lives in `.env.example`. Quick reference:
 | `MIMIR_DISABLE_CATEGORY_<ID>`     | ops                      | `1` stops new markets in one category without a deploy                              |
 | `SPEND_PERMISSION_SPENDER`        | agent API                | Mimir's spender (`G…` or `C…`) for BYOA spend permissions; unset means funded actions cannot be delegated |
 | `DATABASE_URL`                    | optional (Neon)          | Read-index cache. Pages that need it fail gracefully if absent                     |
+| `HEALTH_PROBE_DEADLINE_MS`        | optional                 | Overall deadline (ms) bounding `/api/health` dependency probes; default `2500`. A probe group that misses it is reported as a degraded `warn` alarm (`probe.<group>.deadline`) instead of healthy or missing, so the endpoint still answers inside the bound and returns HTTP 200 |
 | `CRON_SECRET`                     | optional                 | Vercel cron shared secret                                                          |
 | `NEXT_PUBLIC_FEATURE_XMTP`        | optional                 | Toggle the XMTP inbox feature                                                      |
 
