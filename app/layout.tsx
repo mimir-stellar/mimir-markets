@@ -4,6 +4,7 @@ import { WalletProvider } from "@/lib/wallet";
 import { XmtpProvider } from "@/lib/xmtp/XmtpProvider";
 import { Toaster } from "sonner";
 import NextTopLoader from "nextjs-toploader";
+import { THEME_BOOTSTRAP_SCRIPT } from "@/lib/theme-bootstrap.js";
 
 export default function RootLayout({
   children,
@@ -23,10 +24,7 @@ export default function RootLayout({
          */}
         <script
           dangerouslySetInnerHTML={{
-            __html:
-              "(function(){try{var t=localStorage.getItem('mimir-theme');" +
-              "if(!t)t=window.matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';" +
-              "if(t==='light')document.documentElement.dataset.theme='light';}catch(e){}})();",
+            __html: THEME_BOOTSTRAP_SCRIPT,
           }}
         />
       </head>

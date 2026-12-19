@@ -70,9 +70,15 @@
  * additional authority; it only restricts where the browser may connect.
  */
 
+import { THEME_BOOTSTRAP_SCRIPT_HASH } from "./theme-bootstrap.js";
+
+export { THEME_BOOTSTRAP_SCRIPT, THEME_BOOTSTRAP_SCRIPT_HASH } from "./theme-bootstrap.js";
+
 export const CSP_DIRECTIVES = {
   "default-src": ["'self'"],
-  "script-src": ["'self'", "'unsafe-inline'"],
+  // Hash-pinned: allows only the theme bootstrap inline script in app/layout.tsx.
+  // Do not add 'unsafe-inline' back; update THEME_BOOTSTRAP_SCRIPT + hash together.
+  "script-src": ["'self'", `'${THEME_BOOTSTRAP_SCRIPT_HASH}'`],
   "style-src": ["'self'", "'unsafe-inline'"],
   // Tighter than `https:` wildcard: only self, data:, and explicitly trusted image origins.
   // DiceBear avatars (api.dicebear.com) are the only external images Mimir loads client-side.
@@ -124,6 +130,19 @@ export function buildCSP(): string {
   parts.push(CSP_UPGRADE_INSECURE);
   return parts.join("; ");
 }
+
+export const SECURITY_HEADERS = {
+  "Content-Security-Policy": buildCSP(),
+  "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+  "X-Frame-Options": "DENY",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(self)",
+  "Cross-Origin-Opener-Policy": "same-origin-allow-popups",
+  "Cross-Origin-Resource-Policy": "same-origin",
+  "X-DNS-Prefetch-Control": "off",
+  "X-Permitted-Cross-Domain-Policies": "none",
+} as const;
 
 /** Parse a CSP string into a map of directive -> values. */
 export function parseCSP(csp: string): Map<string, string[]> {
@@ -238,6 +257,14 @@ export function validateCSP(csp: string): CSPValidationResult {
   }
   if (!frameSrc.includes("https://wallet.xbull.app") || !frameSrc.includes("https://albedo.link")) {
     errors.push(`frame-src must allow wallet.xbull.app and albedo.link`);
+  }
+
+  const scriptSrcTokens = parsed.get("script-src") ?? [];
+  if (scriptSrcTokens.includes("'unsafe-inline'")) {
+    errors.push(`script-src must not include unsafe-inline; use a hash for the theme bootstrap script`);
+  }
+  if (!scriptSrcTokens.some((t) => t === `'${THEME_BOOTSTRAP_SCRIPT_HASH}'`)) {
+    errors.push(`script-src must include the pinned theme bootstrap hash ${THEME_BOOTSTRAP_SCRIPT_HASH}`);
   }
 
   const workerSrc = parsed.get("worker-src")?.join(" ") ?? "";

@@ -19,8 +19,9 @@ const nextConfig = {
         //
         // Operational boundaries: worker-src, child-src, manifest-src, media-src, prefetch-src
         // are explicit rather than falling back to default-src/script-src. worker-src is self
-        // + blob: (blob: needed for libs that create workers from blobs) without unsafe-inline,
-        // which is tighter than inheriting script-src's unsafe-inline. child-src mirrors frame-src.
+        // + blob: (blob: needed for libs that create workers from blobs) without unsafe-inline.
+        // script-src is hash-pinned to the theme bootstrap inline script (no unsafe-inline).
+        // child-src mirrors frame-src.
         //
         // Wallet framing: origin-scoped only. xBull signs in an iframe from wallet.xbull.app,
         // Albedo signs in a popup at albedo.link (falls back to iframe when popups blocked).

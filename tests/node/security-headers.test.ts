@@ -44,9 +44,11 @@ const EXPECTED_STATIC = {
   "X-Permitted-Cross-Domain-Policies": "none",
 } as const;
 
+const THEME_BOOTSTRAP_HASH = "'sha256-2Re0nM3RNpaKgggRsTEv+TK/psVrnKtEl6UQjyewdT0='";
+
 const CSP_DIRECTIVES = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline'",
+  `script-src 'self' ${THEME_BOOTSTRAP_HASH}`,
   "style-src 'self' 'unsafe-inline'",
   // Tightened: explicit image origins, no bare https: wildcard
   "img-src 'self' data: https://api.dicebear.com https://stellar.expert",
@@ -172,6 +174,16 @@ test("regression: Permissions-Policy keeps payment self-scoped and sensors off",
   assert.match(pp, /geolocation=\(\)/);
   assert.match(pp, /payment=\(self\)/);
   assert.doesNotMatch(pp, /payment=\(\)/, "payment=(self) required for funded checkout surfaces");
+});
+
+test("regression: script-src is hash-pinned (no unsafe-inline) for the theme bootstrap", async () => {
+  const headers = await headerMatrix();
+  const csp = headers.get("Content-Security-Policy") ?? "";
+  const scriptMatch = csp.match(/script-src[^;]+/);
+  assert.ok(scriptMatch, "script-src must exist");
+  assert.doesNotMatch(scriptMatch[0], /unsafe-inline/, "script-src must not include unsafe-inline");
+  assert.match(scriptMatch[0], /'sha256-[A-Za-z0-9+/=]+'/, "script-src must include a sha256 hash for the theme bootstrap");
+  assert.match(scriptMatch[0], /'self'/, "script-src must keep self");
 });
 
 test("regression: worker-src does not include unsafe-inline (tighter than script-src)", async () => {
