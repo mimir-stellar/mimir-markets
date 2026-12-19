@@ -21,6 +21,7 @@ import {
   validateCursorValue,
 } from "@/lib/server/sync-helpers";
 import {
+  extractClaimCursorPosition,
   getClaimById,
   getClaimsByChallenger,
   getClaimsByFilter,
@@ -32,6 +33,8 @@ import {
   upsertChallengers,
   type ChallengerRow,
   type ClaimFilters,
+  type ClaimKeysetCursor,
+  type ClaimOrderBy,
   type ClaimRow,
 } from "@/lib/db";
 import {
@@ -133,6 +136,7 @@ export type VSFeedSnapshot = {
   items: VSData[];
   cache: VSCacheFreshness;
   nextCursor?: number | null;
+  nextCursorPosition?: ClaimKeysetCursor | null;
 };
 
 export type VSDetailSnapshot = {
@@ -297,7 +301,7 @@ function isClaimFinal(state: string) {
   return state === "resolved" || state === "cancelled";
 }
 
-function sortToOrderBy(sort: VsSort | undefined): ClaimFilters["orderBy"] {
+export function sortToOrderBy(sort: VsSort | undefined): ClaimOrderBy {
   switch (sort) {
     case "expiring": return "deadline_asc";
     case "updated": return "updated_desc";
@@ -965,7 +969,7 @@ export type VsSort = "newest" | "expiring" | "updated";
 
 export interface VsFeedOptions {
   forceRefresh?: boolean;
-  cursor?: number;
+  cursor?: number | ClaimKeysetCursor;
   limit?: number;
   category?: string;
   states?: string[];
@@ -991,7 +995,9 @@ export async function getVsFeedSnapshot(
     
     const hasMore = rows.length > limit;
     const paginatedRows = hasMore ? rows.slice(0, limit) : rows;
-    const nextCursor = hasMore ? paginatedRows[paginatedRows.length - 1].id : null;
+    const lastRow = hasMore ? paginatedRows[paginatedRows.length - 1] : null;
+    const nextCursor = lastRow ? lastRow.id : null;
+    const nextCursorPosition = lastRow ? extractClaimCursorPosition(lastRow, orderBy) : null;
     
     const lastSyncAt = Number((await getSyncMeta("last_sync_at")) ?? "0");
     const shouldRefresh =
@@ -1013,7 +1019,13 @@ export async function getVsFeedSnapshot(
       });
       const refreshedHasMore = refreshedRows.length > limit;
       const refreshedPaginatedRows = refreshedHasMore ? refreshedRows.slice(0, limit) : refreshedRows;
-      const refreshedNextCursor = refreshedHasMore ? refreshedPaginatedRows[refreshedPaginatedRows.length - 1].id : null;
+      const refreshedLastRow = refreshedHasMore
+        ? refreshedPaginatedRows[refreshedPaginatedRows.length - 1]
+        : null;
+      const refreshedNextCursor = refreshedLastRow ? refreshedLastRow.id : null;
+      const refreshedNextCursorPosition = refreshedLastRow
+        ? extractClaimCursorPosition(refreshedLastRow, orderBy)
+        : null;
       const projection = await getProjectionCompleteness();
     
       return {
@@ -1025,6 +1037,7 @@ export async function getVsFeedSnapshot(
           projection,
         }),
         nextCursor: refreshedNextCursor,
+        nextCursorPosition: refreshedNextCursorPosition,
       };
     }
     
@@ -1036,6 +1049,7 @@ export async function getVsFeedSnapshot(
       items: paginatedRows.map((row) => claimRowToVSData(row)),
       cache: await buildListCacheFreshness(paginatedRows),
       nextCursor,
+      nextCursorPosition,
     };
   } catch (err) {
     // Silent before: a DB outage (unset/expired DATABASE_URL, paused Neon) here

@@ -1273,7 +1273,7 @@ paths:
     get:
       operationId: listVsFeed
       summary: List public VS claims from the read index with cursor pagination.
-      description: "Returns public claims ordered by descending claim ID (`id_desc`), along with read-index freshness metadata (`cache`) and an optional `nextCursor` for pagination.\n\nPrivate claims are excluded from the public feed. Passing `refresh=1` triggers an index reconciliation before reading."
+      description: "Returns public claims ordered by the requested sort (`newest` -> `id_desc`, `expiring` -> `deadline_asc`, `updated` -> `updated_desc`), along with read-index freshness metadata (`cache`) and an optional query-bound keyset `nextCursor` for pagination.\n\nBound cursors encode the active sort key and claim ID (`(updated_at, id)` for `updated_desc`, `(deadline, id)` for `deadline_asc`/`deadline_desc`, `id` for `id_desc`) so walking any sort visits every public market once even across equal sort keys. Legacy bare integer cursors are accepted for `id_desc` (`newest`) only. Private claims are excluded from the public feed. Passing `refresh=1` triggers an index reconciliation before reading."
       x-mimir-cache-control: "s-maxage=15, stale-while-revalidate=60"
       x-mimir-access-tier: public_read
       x-mimir-rate-limit-route: "/api/vs"
@@ -1289,10 +1289,13 @@ paths:
         - name: cursor
           in: query
           required: false
-          description: "Positive integer claim ID cursor (`id < cursor`). Repeating `cursor` with conflicting values is rejected with 400 `invalid_request` and a field-level error on `cursor`."
+          description: "Opaque query-bound keyset cursor returned as `nextCursor` (encoding the active sort key and claim ID), or a legacy positive integer claim ID cursor for `id_desc` (`newest`) sort only. Passing a legacy integer cursor on `expiring` or `updated` sorts or replaying a cursor across different sort/filter selections is rejected with 400 `invalid_cursor`. Repeating `cursor` with conflicting values is rejected with 400 `invalid_request` and a field-level error on `cursor`."
           schema:
-            type: integer
-            minimum: 1
+            oneOf:
+              - type: string
+                minLength: 1
+              - type: integer
+                minimum: 1
         - name: categories
           in: query
           required: false
@@ -1629,11 +1632,13 @@ paths:
                             minimum: 1
                             description: Active schema/projection generation version.
                   nextCursor:
-                    type:
-                      - integer
-                      - "null"
-                    minimum: 1
-                    description: "Cursor ID for the next page, or null when no further pages exist."
+                    oneOf:
+                      - type: string
+                        minLength: 1
+                      - type: integer
+                        minimum: 1
+                      - type: "null"
+                    description: "Opaque query-bound keyset cursor encoding the active sort key and claim ID for the next page, or null when no further pages exist."
               examples:
                 vsFeedPage:
                   summary: Paginated public VS claims with read-index freshness metadata.
@@ -6121,11 +6126,13 @@ components:
                   minimum: 1
                   description: Active schema/projection generation version.
         nextCursor:
-          type:
-            - integer
-            - "null"
-          minimum: 1
-          description: "Cursor ID for the next page, or null when no further pages exist."
+          oneOf:
+            - type: string
+              minLength: 1
+            - type: integer
+              minimum: 1
+            - type: "null"
+          description: "Opaque query-bound keyset cursor encoding the active sort key and claim ID for the next page, or null when no further pages exist."
     VSDetailResponse:
       type: object
       description: "Response payload for `GET /api/vs/{id}`."

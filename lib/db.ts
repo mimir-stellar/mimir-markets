@@ -87,6 +87,29 @@ export interface ChallengerRow {
   potential_payout: number;
 }
 
+export type ClaimOrderBy = "id_desc" | "updated_desc" | "deadline_asc" | "deadline_desc";
+
+export interface ClaimKeysetCursor {
+  key: number;
+  id: number;
+}
+
+export function extractClaimCursorPosition(
+  row: Pick<ClaimRow, "id" | "updated_at" | "deadline">,
+  orderBy: ClaimOrderBy = "id_desc",
+): ClaimKeysetCursor {
+  switch (orderBy) {
+    case "updated_desc":
+      return { key: row.updated_at, id: row.id };
+    case "deadline_asc":
+    case "deadline_desc":
+      return { key: row.deadline, id: row.id };
+    case "id_desc":
+    default:
+      return { key: row.id, id: row.id };
+  }
+}
+
 export interface ClaimFilters {
   ids?: number[];
   creator?: string;
@@ -96,8 +119,13 @@ export interface ClaimFilters {
   visibility?: string;
   isFinal?: boolean;
   limit?: number;
-  cursor?: number;
-  orderBy?: "id_desc" | "updated_desc" | "deadline_asc" | "deadline_desc";
+  /**
+   * Pagination cursor.
+   * - Bare positive integer: legacy cursor, accepted for `id_desc` only.
+   * - `{ key, id }`: keyset cursor matching the active `orderBy`.
+   */
+  cursor?: number | ClaimKeysetCursor;
+  orderBy?: ClaimOrderBy;
 }
 
 export interface ChallengeOpportunityRow {
@@ -1142,22 +1170,58 @@ export async function getClaimsByFilter(filters: ClaimFilters = {}): Promise<Cla
     args.push(filters.isFinal ? 1 : 0);
   }
 
+  const resolvedOrder: ClaimOrderBy = filters.orderBy ?? "id_desc";
   let orderBy = "ORDER BY id DESC";
-  switch (filters.orderBy) {
+
+  if (filters.cursor !== undefined) {
+    if (typeof filters.cursor === "number") {
+      if (resolvedOrder !== "id_desc") {
+        throw new Error(
+          `Legacy integer cursor is only supported for id_desc sort (got ${resolvedOrder})`,
+        );
+      }
+      if (!Number.isSafeInteger(filters.cursor) || filters.cursor <= 0) {
+        throw new Error("Cursor id must be a positive safe integer");
+      }
+    } else {
+      const { key, id } = filters.cursor;
+      if (!Number.isSafeInteger(id) || id <= 0) {
+        throw new Error("Keyset cursor id must be a positive safe integer");
+      }
+      if (!Number.isSafeInteger(key) || (resolvedOrder === "id_desc" ? key <= 0 : key < 0)) {
+        throw new Error("Keyset cursor key is invalid for active sort");
+      }
+    }
+  }
+
+  switch (resolvedOrder) {
     case "updated_desc":
+      if (filters.cursor !== undefined && typeof filters.cursor !== "number") {
+        clauses.push("(updated_at < ? OR (updated_at = ? AND id < ?))");
+        args.push(filters.cursor.key, filters.cursor.key, filters.cursor.id);
+      }
       orderBy = "ORDER BY updated_at DESC, id DESC";
       break;
     case "deadline_asc":
+      if (filters.cursor !== undefined && typeof filters.cursor !== "number") {
+        clauses.push("(deadline > ? OR (deadline = ? AND id < ?))");
+        args.push(filters.cursor.key, filters.cursor.key, filters.cursor.id);
+      }
       orderBy = "ORDER BY deadline ASC, id DESC";
       break;
     case "deadline_desc":
+      if (filters.cursor !== undefined && typeof filters.cursor !== "number") {
+        clauses.push("(deadline < ? OR (deadline = ? AND id < ?))");
+        args.push(filters.cursor.key, filters.cursor.key, filters.cursor.id);
+      }
       orderBy = "ORDER BY deadline DESC, id DESC";
       break;
     case "id_desc":
     default:
-      if (typeof filters.cursor === "number") {
+      if (filters.cursor !== undefined) {
+        const cursorId = typeof filters.cursor === "number" ? filters.cursor : filters.cursor.id;
         clauses.push("id < ?");
-        args.push(filters.cursor);
+        args.push(cursorId);
       }
       orderBy = "ORDER BY id DESC";
       break;

@@ -1112,9 +1112,12 @@ export function buildPublicApiSchemas(): Record<string, Record<string, unknown>>
         count: { type: "integer", minimum: 0 },
         cache: VSCacheFreshness,
         nextCursor: {
-          type: ["integer", "null"],
-          minimum: 1,
-          description: "Cursor ID for the next page, or null when no further pages exist.",
+          oneOf: [
+            { type: "string", minLength: 1 },
+            { type: "integer", minimum: 1 },
+            { type: "null" },
+          ],
+          description: "Opaque query-bound keyset cursor encoding the active sort key and claim ID for the next page, or null when no further pages exist.",
         },
       },
     },
@@ -1769,9 +1772,9 @@ export function buildPublicOpenApiDocument(): YamlValue {
         operationId: PUBLIC_ENDPOINT_METADATA["/api/vs"].operationId,
         summary: PUBLIC_ENDPOINT_METADATA["/api/vs"].summary,
         description: [
-          "Returns public claims ordered by descending claim ID (`id_desc`), along with read-index freshness metadata (`cache`) and an optional `nextCursor` for pagination.",
+          "Returns public claims ordered by the requested sort (`newest` -> `id_desc`, `expiring` -> `deadline_asc`, `updated` -> `updated_desc`), along with read-index freshness metadata (`cache`) and an optional query-bound keyset `nextCursor` for pagination.",
           "",
-          "Private claims are excluded from the public feed. Passing `refresh=1` triggers an index reconciliation before reading.",
+          "Bound cursors encode the active sort key and claim ID (`(updated_at, id)` for `updated_desc`, `(deadline, id)` for `deadline_asc`/`deadline_desc`, `id` for `id_desc`) so walking any sort visits every public market once even across equal sort keys. Legacy bare integer cursors are accepted for `id_desc` (`newest`) only. Private claims are excluded from the public feed. Passing `refresh=1` triggers an index reconciliation before reading.",
         ].join("\n"),
         "x-mimir-cache-control": PUBLIC_ENDPOINT_METADATA["/api/vs"].cacheControl,
         "x-mimir-access-tier": "public_read",
@@ -1788,8 +1791,13 @@ export function buildPublicOpenApiDocument(): YamlValue {
             name: "cursor",
             in: "query",
             required: false,
-            description: "Positive integer claim ID cursor (`id < cursor`). Repeating `cursor` with conflicting values is rejected with 400 `invalid_request` and a field-level error on `cursor`.",
-            schema: { type: "integer", minimum: 1 },
+            description: "Opaque query-bound keyset cursor returned as `nextCursor` (encoding the active sort key and claim ID), or a legacy positive integer claim ID cursor for `id_desc` (`newest`) sort only. Passing a legacy integer cursor on `expiring` or `updated` sorts or replaying a cursor across different sort/filter selections is rejected with 400 `invalid_cursor`. Repeating `cursor` with conflicting values is rejected with 400 `invalid_request` and a field-level error on `cursor`.",
+            schema: {
+              oneOf: [
+                { type: "string", minLength: 1 },
+                { type: "integer", minimum: 1 },
+              ],
+            },
           },
           {
             name: "categories",

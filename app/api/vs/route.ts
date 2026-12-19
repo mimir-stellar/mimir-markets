@@ -169,7 +169,7 @@ export async function GET(request: Request) {
       return NextResponse.json(decoded.error.body, { status: decoded.error.status, headers: decoded.error.headers });
     }
 
-    const { items, cache, nextCursor } = await getVsFeedSnapshot({
+    const { items, cache, nextCursor, nextCursorPosition } = await getVsFeedSnapshot({
       forceRefresh,
       cursor: decoded.cursor,
       limit,
@@ -191,15 +191,17 @@ export async function GET(request: Request) {
     }
 
     const boundNextCursor =
-      nextCursor && items.length > 0
-        ? encodeCursor(
-            {
-              key: (items[items.length - 1] as { id: number }).id,
-              id: (items[items.length - 1] as { id: number }).id,
-            },
-            filters,
-          )
-        : nextCursor;
+      nextCursorPosition
+        ? encodeCursor(nextCursorPosition, filters)
+        : nextCursor && items.length > 0
+          ? encodeCursor(
+              {
+                key: (items[items.length - 1] as { id: number }).id,
+                id: (items[items.length - 1] as { id: number }).id,
+              },
+              filters,
+            )
+          : nextCursor;
 
     return NextResponse.json(
       {
