@@ -87,6 +87,7 @@ npm run check:schema-snapshot # Postgres schema snapshot gate (-- --write to upd
 npm run verify:migration-rehearsal # Migration up/down rehearsal from a synthetic read-index snapshot
 npm run check:locales:strict # Locale completeness check (non-strict: npm run check:locales)
 npm run check:driver-parity  # CI path-scope parity check
+npm run check:contract-modules # Contract test module declaration & local module::fn( check
 npm run check:openapi        # Agent OpenAPI contract check (-- --write to regenerate)
 npm run verify:cache-backup -- tests/fixtures/cache-backup/valid.json
 npm run verify:release-readiness # Release checklist (-- --manifest <file> for revision-bound evidence)
