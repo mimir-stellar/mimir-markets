@@ -211,9 +211,11 @@ export default function CreateChallengeTicket({
   }, [resolvedSearch, maxAmount]);
 
   const effectiveStake = prefill?.amount ?? stakeAmount;
-  const stakeStr = Number.isFinite(effectiveStake)
-    ? effectiveStake.toFixed(2)
-    : "—";
+  const stakeStr = prefill?.amountFormatted
+    ? prefill.amountFormatted
+    : Number.isFinite(effectiveStake)
+      ? effectiveStake.toFixed(2)
+      : "—";
   const reviewRevision = useMemo(
     () =>
       computeChallengeTicketRevision({

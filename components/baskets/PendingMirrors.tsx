@@ -30,6 +30,7 @@ import { useTranslations } from "next-intl";
 import { useWallet } from "@/lib/wallet";
 import { challengeClaim } from "@/lib/contract";
 import { formatMirrorAtomicUsdc } from "@/lib/baskets";
+import { buildMirrorPrefillHref } from "@/lib/mirror-prefill";
 import { evaluateUsdcTrustlineGate } from "@/lib/usdcTrustlineGate";
 import Link from "next/link";
 import {
@@ -186,12 +187,10 @@ export function PendingMirrors() {
               <span className="font-mono text-[11px] text-pv-emerald">mirrored ✓</span>
             ) : (
               <Link
-                href={`/vs/${item.claimId}?side=${encodeURIComponent(
-                  item.side ?? "yes",
-                )}&amount=${encodeURIComponent(formatMirrorAtomicUsdc(item.mirrorAmountAtomic, 2))}`}
+                href={buildMirrorPrefillHref(item)}
                 className="btn-compact-primary shrink-0 px-3 py-1.5 text-[12px]"
               >
-                Mirror {formatMirrorAtomicUsdc(item.mirrorAmountAtomic, 2)} USDC
+                Mirror {formatMirrorAtomicUsdc(item.mirrorAmountAtomic)} USDC
               </Link>
             )}
           </li>
