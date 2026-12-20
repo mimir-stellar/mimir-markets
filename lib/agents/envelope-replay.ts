@@ -45,8 +45,18 @@ export async function rejectReplayedSignedEnvelope(
   }
   // Defense in depth: validateAgentRequestEnvelope already checks skew, but a
   // stale capture must never reach the durable store as a "fresh" consume.
-  if (!Number.isFinite(args.signedAt) || Math.abs(now - args.signedAt) > AGENT_REQUEST_MAX_SKEW_MS) {
+  if (!Number.isFinite(args.signedAt)) {
+    return apiError("invalid_request", "signed timestamp must be a finite number", {
+      field: "signedAt",
+    });
+  }
+  if (now - args.signedAt > AGENT_REQUEST_MAX_SKEW_MS) {
     return apiError("request_expired", "signed timestamp outside allowed window", {
+      field: "signedAt",
+    });
+  }
+  if (args.signedAt - now > AGENT_REQUEST_MAX_SKEW_MS) {
+    return apiError("clock_skew", "signed timestamp is too far in the future", {
       field: "signedAt",
     });
   }

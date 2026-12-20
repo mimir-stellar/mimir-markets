@@ -722,6 +722,7 @@ export function buildAgentErrorExamples(): PublishedResponseExample[] {
     unauthenticated: "API key revoked",
     nonce_reused: "signed agent envelope was already used; generate a fresh nonce",
     request_expired: "signed timestamp outside allowed window",
+    clock_skew: "signed timestamp is too far in the future",
     forbidden: "register requires an owner signature, not an API key",
     capability_missing: "Missing capability market_creator",
     agent_revoked: "agent is revoked",
@@ -1012,7 +1013,7 @@ export function buildAgentOpenApiDocument(): YamlValue {
 
 function describeStatus(status: number): string {
   if (status === 400) return "Invalid envelope, unknown action, or a body the server refused to parse.";
-  if (status === 401) return "Invalid signature, a replayed or expired envelope (nonce_reused, request_expired), or a bad API key.";
+  if (status === 401) return "Invalid signature, a replayed, expired, or clock-skewed envelope (nonce_reused, request_expired, clock_skew), or a bad API key.";
   if (status === 403) return "Capability, authority, budget, feature flag, revocation or incident pause rejected the action.";
   if (status === 404) return "No such agent, key or permission for this caller.";
   if (status === 409) return "Registration conflict, or an idempotency key reused with a different body.";

@@ -1123,6 +1123,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -1217,6 +1218,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -1725,6 +1727,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -1806,6 +1809,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -1890,6 +1894,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -2401,6 +2406,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -2482,6 +2488,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -2562,6 +2569,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -2646,6 +2654,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -3494,6 +3503,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -3575,6 +3585,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -3835,6 +3846,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -3916,6 +3928,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -3996,6 +4009,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -4080,6 +4094,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -4346,6 +4361,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -4429,6 +4445,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -4588,6 +4605,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -4973,6 +4991,7 @@ components:
                 - unauthenticated
                 - nonce_reused
                 - request_expired
+                - clock_skew
                 - forbidden
                 - capability_missing
                 - agent_revoked

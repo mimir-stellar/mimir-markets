@@ -1815,7 +1815,9 @@ bodyHash: <sha256 hex of the canonicalized body>`}
           of re-executing. A replayed nonce is rejected with 401{" "}
           <code className="rounded bg-pv-surface2 px-1 text-xs">nonce_reused</code>, an
           envelope older than the five-minute window with 401{" "}
-          <code className="rounded bg-pv-surface2 px-1 text-xs">request_expired</code>.
+          <code className="rounded bg-pv-surface2 px-1 text-xs">request_expired</code>,
+          and a future-dated envelope beyond clock skew with 401{" "}
+          <code className="rounded bg-pv-surface2 px-1 text-xs">clock_skew</code>.
           With an API key (sent as{" "}
           <code className="rounded bg-pv-surface2 px-1 text-xs">authorization: Bearer mk_...</code>)
           the server fills nonce and timestamp itself, because the envelope is no longer
