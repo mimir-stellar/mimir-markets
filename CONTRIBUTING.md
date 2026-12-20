@@ -40,18 +40,13 @@ To run a single named test within a file, pass Node's test name pattern flag:
 node --import tsx --test --test-name-pattern="<pattern>" tests/node/<file>.test.ts
 ```
 
-## Docs anchors
+## Docs diagram IDs
 
-`components/docs/anchors.ts` owns the ordered fragment IDs and TOC titles used
-by `DocsToc.tsx` and `DocsSections.tsx`. Keep IDs stable so existing bookmarks
-continue to work. When adding a section to `app/[locale]/docs/page.tsx`, add its
-ID and TOC title to the shared model in the same order. `DocsSection` accepts
-only a shared `DocsAnchor`; its heading title may differ from the shorter TOC
-label.
-
-Run `npm run test:node -- docs-anchors docs-contents` after changing docs
-navigation. The rendered-page checks cover both TOC layouts, section order,
-unique targets, and missing or duplicate target failures.
+Inline SVG IDs share the page's document scope. Give each docs diagram marker a
+distinct ID and update its `markerEnd` references together. Run
+`node --import tsx --test tests/node/docs-contents.test.ts` after editing docs
+diagrams; this checks every literal ID for duplicates and verifies marker
+references resolve within their own SVG.
 
 ## Running a single contract test
 
