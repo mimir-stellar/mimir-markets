@@ -299,7 +299,6 @@ async function poll(): Promise<void> {
               (read) => `${read.sellerName}: ${read.reasoning}`,
             );
             peerReasoning.set(peerReasoningCacheKey(claim.id, persona.slug, digest), formattedReads);
-            peerReasoning.set(`${claim.id}:${persona.slug}`, formattedReads);
             const paidUsdc = reads.reduce(
               (sum, read) => sum + unitsToUsdc(BigInt(read.pricePaidUnits ?? "0")),
               0,
