@@ -3,6 +3,8 @@ import test from "node:test";
 
 import type { SourceClaimDraftCandidate } from "../../lib/claimDrafts";
 import type { VSData } from "../../lib/contract";
+import { challengeOpportunitySeeds } from "../../lib/challengeOpportunitySeeds";
+import { challengeOpportunitySources } from "../../lib/challengeOpportunitySources";
 import { findExistingOpportunityClaim } from "../../lib/server/challenge-opportunities";
 
 const BASE_CANDIDATE: SourceClaimDraftCandidate = {
@@ -61,4 +63,47 @@ test("findExistingOpportunityClaim ignores claims from different sources", () =>
   ]);
 
   assert.equal(match, undefined);
+});
+
+const LOCALES = ["en", "es"] as const;
+
+test("challenge opportunity seeds have unique ids and https primary source URLs", () => {
+  for (const locale of LOCALES) {
+    const seeds = challengeOpportunitySeeds[locale];
+    const ids = new Set<string>();
+
+    for (const seed of seeds) {
+      assert.ok(seed.id.length > 0, `seed id should be non-empty in ${locale}`);
+      assert.ok(!ids.has(seed.id), `duplicate seed id ${seed.id} in ${locale}`);
+      ids.add(seed.id);
+
+      const source = challengeOpportunitySources[seed.primarySourceId];
+      assert.ok(source, `missing source ${seed.primarySourceId} for seed ${seed.id}`);
+      assert.equal(
+        seed.sourceUrl,
+        source.url,
+        `seed ${seed.id} sourceUrl should match primary resolution source`,
+      );
+      assert.ok(
+        seed.sourceUrl.startsWith("https://"),
+        `seed ${seed.id} sourceUrl should use https`,
+      );
+    }
+  }
+});
+
+test("challenge opportunity seed locales do not drift in length or ids", () => {
+  const enSeeds = challengeOpportunitySeeds.en;
+  const esSeeds = challengeOpportunitySeeds.es;
+
+  assert.equal(
+    enSeeds.length,
+    esSeeds.length,
+    "English and Spanish seed lists should have the same length",
+  );
+
+  const enIds = enSeeds.map((seed) => seed.id).sort();
+  const esIds = esSeeds.map((seed) => seed.id).sort();
+
+  assert.deepEqual(enIds, esIds, "English and Spanish seed ids should match");
 });
