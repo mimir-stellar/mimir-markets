@@ -1,17 +1,18 @@
 //! Market lifecycle: create, deposit, withdraw, resolve, claim.
 
-use soroban_sdk::{Address, Env, String, Vec};
+use soroban_sdk::xdr::ToXdr;
+use soroban_sdk::{Address, Env, String};
 
 use crate::escrow;
 use crate::events;
 use crate::storage;
 use crate::types::{
-    ClaimResult, EntitlementPage, Error, Market, MigrationCompatibilityReport,
-    ParticipantEntitlement, PendingFeeRecipient, PendingOracle, PoolMigrationState,
-    SettlementReadiness, BPS_DIVISOR, FEE_RECIPIENT_TIMELOCK_SECONDS, MAX_DURATION,
-    MAX_ENTITLEMENT_PAGE, MAX_FEE_BPS, MAX_PARTICIPANTS_PER_SIDE, MAX_QUESTION_BYTES,
-    MAX_SQUAD_MEMBERS, MIGRATION_REPORT_VERSION, MIN_DURATION, ORACLE_TIMELOCK_SECONDS,
-    RESULT_CANCELLED, SETTLEMENT_MANIFEST_VERSION, SIDE_A, SIDE_B,
+    CancelPreview, ClaimResult, EntitlementPage, Error, Market, MigrationCompatibilityReport,
+    ParticipantEntitlement, PoolMigrationState, MIGRATION_REPORT_VERSION,
+    PendingFeeRecipient, PendingOracle, SettlementReadiness, BPS_DIVISOR,
+    FEE_RECIPIENT_TIMELOCK_SECONDS, MAX_DURATION, MAX_ENTITLEMENT_PAGE, MAX_FEE_BPS,
+    MAX_PARTICIPANTS_PER_SIDE, MAX_QUESTION_BYTES, MAX_SQUAD_MEMBERS, MIN_DURATION,
+    ORACLE_TIMELOCK_SECONDS, RESULT_CANCELLED, SETTLEMENT_MANIFEST_VERSION, SIDE_A, SIDE_B,
 };
 
 /// The fee on one winning claim: `floor(profit * fee_bps / BPS_DIVISOR)`.
@@ -161,9 +162,6 @@ pub fn create_market(
     fee_bps: u32,
 ) -> Result<u64, Error> {
     captain.require_auth();
-    if storage::is_paused(env) {
-        return Err(Error::Paused);
-    }
 
     if question.is_empty() {
         return Err(Error::EmptyQuestion);
@@ -220,9 +218,6 @@ pub fn deposit(
     amount: i128,
 ) -> Result<(), Error> {
     participant.require_auth();
-    if storage::is_paused(env) {
-        return Err(Error::Paused);
-    }
 
     let mut market = storage::get_market(env, market_id)?;
     if market.resolved || env.ledger().timestamp() >= market.deadline {
@@ -549,10 +544,7 @@ pub fn cancel_market(env: &Env, market_id: u64) -> Result<(), Error> {
 /// pay. Returns [`Error::AlreadyResolved`] if the
 /// market is settled and [`Error::MarketClosed`] once the deadline has passed,
 /// mirroring `cancel_market`'s own gating.
-pub fn preview_cancel_market(
-    env: &Env,
-    market_id: u64,
-) -> Result<(ClaimResult, ClaimResult), Error> {
+pub fn preview_cancel_market(env: &Env, market_id: u64) -> Result<CancelPreview, Error> {
     let market = storage::get_market(env, market_id)?;
 
     if market.resolved {
@@ -562,18 +554,10 @@ pub fn preview_cancel_market(
         return Err(Error::MarketClosed);
     }
 
-    Ok((
-        ClaimResult {
-            gross: market.pool_a,
-            fee: 0,
-            net: market.pool_a,
-        },
-        ClaimResult {
-            gross: market.pool_b,
-            fee: 0,
-            net: market.pool_b,
-        },
-    ))
+    Ok(CancelPreview {
+        refund_a: market.pool_a,
+        refund_b: market.pool_b,
+    })
 }
 
 pub fn claim(
@@ -819,6 +803,63 @@ pub fn preview_claim_state(
     Ok(ClaimState::Claimable)
 }
 
+/// Append a new depositor to the side's participant roster. The roster is what
+/// `get_entitlements_page` walks; it mirrors the deposit entries exactly.
+pub fn entitlements_page(
+    env: &Env,
+    market_id: u64,
+    offset: u32,
+    limit: u32,
+) -> Result<EntitlementPage, Error> {
+    // An unknown market is an explicit error, matching `get_market`, rather
+    // than an empty page that a caller could mistake for "no participants".
+    storage::get_market(env, market_id)?;
+    if limit > MAX_ENTITLEMENT_PAGE {
+        return Err(Error::PageTooLarge);
+    }
+
+    let side_a = storage::participants(env, market_id, SIDE_A);
+    let side_b = storage::participants(env, market_id, SIDE_B);
+    let total = side_a
+        .len()
+        .checked_add(side_b.len())
+        .ok_or(Error::Overflow)?;
+
+    let start = offset.min(total);
+    let remaining = total - start;
+    let take = if limit == 0 {
+        remaining
+    } else {
+        limit.min(remaining)
+    };
+
+    let mut items: soroban_sdk::Vec<ParticipantEntitlement> = soroban_sdk::Vec::new(env);
+    let mut cursor = start;
+    while cursor < start + take {
+        // Roster order is SIDE_A, then SIDE_B, each in deposit order. The same
+        // `offset` over unchanged state always restarts at the same record.
+        let (side, index) = if cursor < side_a.len() {
+            (SIDE_A, cursor)
+        } else {
+            (SIDE_B, cursor - side_a.len())
+        };
+        let participant = if side == SIDE_A {
+            side_a.get(index)
+        } else {
+            side_b.get(index)
+        }
+        .ok_or(Error::Overflow)?;
+        items.push_back(entitlement(env, market_id, side, &participant)?);
+        cursor += 1;
+    }
+
+    Ok(EntitlementPage {
+        items,
+        offset: start,
+        total,
+    })
+}
+
 /// One participant's entitlement, read without performing any payment.
 ///
 /// The amounts come from [`preview_claim`], so a record and the payout it
@@ -843,102 +884,6 @@ fn entitlement(
         net: preview.net,
         claimed,
     })
-}
-
-/// Paginated, read-only window into a market's participant entitlements.
-/// Roster order is SIDE_A participants then SIDE_B, each in deposit order.
-pub fn entitlements_page(
-    env: &Env,
-    market_id: u64,
-    offset: u32,
-    limit: u32,
-) -> Result<EntitlementPage, Error> {
-    if limit > MAX_ENTITLEMENT_PAGE {
-        return Err(Error::PageTooLarge);
-    }
-    let _market = storage::get_market(env, market_id)?;
-    let roster_a = storage::participants(env, market_id, SIDE_A);
-    let roster_b = storage::participants(env, market_id, SIDE_B);
-    let total = roster_a.len() + roster_b.len();
-    let start = offset.min(total);
-    let remaining = total - start;
-    let take = if limit == 0 { remaining } else { limit.min(remaining) };
-    let mut items = Vec::new(env);
-    let end = start + take;
-    let mut index = start;
-    while index < end {
-        let (side, local) = if index < roster_a.len() {
-            (SIDE_A, index)
-        } else {
-            (SIDE_B, index - roster_a.len())
-        };
-        let who = if side == SIDE_A {
-            roster_a.get(local).unwrap()
-        } else {
-            roster_b.get(local).unwrap()
-        };
-        items.push_back(entitlement(env, market_id, side, &who)?);
-        index += 1;
-    }
-    Ok(EntitlementPage {
-        items,
-        offset: start,
-        total,
-    })
-}
-
-/// Read-only migration compatibility report for a live squad pool.
-pub fn migration_compatibility_report(
-    env: &Env,
-    market_id: u64,
-) -> Result<MigrationCompatibilityReport, Error> {
-    let market = storage::get_market(env, market_id)?;
-    let total = market
-        .pool_a
-        .checked_add(market.pool_b)
-        .ok_or(Error::Overflow)?;
-    let outstanding = if market.resolved {
-        market.remaining_escrow
-    } else {
-        total
-    };
-    let state = if !market.resolved {
-        PoolMigrationState::Unresolved
-    } else if market.remaining_escrow == 0 {
-        PoolMigrationState::Settled
-    } else if market.result == RESULT_CANCELLED {
-        PoolMigrationState::Cancelled
-    } else {
-        PoolMigrationState::PartiallyClaimed
-    };
-    let compatible = outstanding >= 0
-        && outstanding <= total
-        && market.pool_a >= 0
-        && market.pool_b >= 0
-        && market.remaining_escrow >= 0;
-    Ok(MigrationCompatibilityReport {
-        version: MIGRATION_REPORT_VERSION,
-        market_id,
-        state,
-        resolved: market.resolved,
-        result: market.result,
-        outstanding_user_liability: outstanding,
-        remaining_escrow: market.remaining_escrow,
-        pool_a: market.pool_a,
-        pool_b: market.pool_b,
-        winner_claims: market.winner_claims,
-        compatible,
-    })
-}
-
-/// Pause or unpause new deposits and market creation. Withdrawals, claims and
-/// parked-payout retries never consult the flag, so pausing can never trap
-/// funds. The fee recipient administers the switch, mirroring the operational
-/// role that already receives accruals.
-pub fn set_paused(env: &Env, paused: bool) -> Result<(), Error> {
-    storage::fee_recipient(env)?.require_auth();
-    storage::set_paused(env, paused);
-    Ok(())
 }
 
 /// Versioned settlement manifest for a resolved market: the version tag plus
@@ -1018,6 +963,60 @@ pub fn execute_fee_recipient(env: &Env) -> Result<(), Error> {
     }
     .publish(env);
     Ok(())
+}
+
+/// Read-only migration compatibility report for one live squad pool.
+///
+/// Classifies the pool and reports the liabilities an upgrade must preserve,
+/// without moving funds or writing storage. Resolution does not change a
+/// pool's liabilities: the same `remaining_escrow` (or, before resolution, the
+/// pool totals) backs every outstanding claim afterwards.
+pub fn migration_compatibility_report(
+    env: &Env,
+    market_id: u64,
+) -> Result<MigrationCompatibilityReport, Error> {
+    let market = storage::get_market(env, market_id)?;
+    let total = market
+        .pool_a
+        .checked_add(market.pool_b)
+        .ok_or(Error::Overflow)?;
+
+    let state = if !market.resolved {
+        PoolMigrationState::Unresolved
+    } else if market.remaining_escrow == 0 {
+        PoolMigrationState::Settled
+    } else if market.result == RESULT_CANCELLED {
+        PoolMigrationState::Cancelled
+    } else {
+        PoolMigrationState::PartiallyClaimed
+    };
+
+    // Before resolution every deposit is still owned by a user (and remains
+    // withdrawable until the deadline); after resolution only the remaining
+    // escrow is owed.
+    let outstanding_user_liability = if market.resolved {
+        market.remaining_escrow
+    } else {
+        total
+    };
+
+    let compatible = assert_market_conservation(&market).is_ok()
+        && outstanding_user_liability >= 0
+        && outstanding_user_liability <= total;
+
+    Ok(MigrationCompatibilityReport {
+        version: MIGRATION_REPORT_VERSION,
+        market_id,
+        state,
+        resolved: market.resolved,
+        result: market.result,
+        pool_a: market.pool_a,
+        pool_b: market.pool_b,
+        remaining_escrow: market.remaining_escrow,
+        outstanding_user_liability,
+        winner_claims: market.winner_claims,
+        compatible,
+    })
 }
 
 /// Queue an oracle rotation. The current oracle must authorize — there is no
