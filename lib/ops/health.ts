@@ -84,6 +84,19 @@ export interface TraderCycleSummary {
   missingKeySkips: number;
 }
 
+/**
+ * Summary of a council cycle, reported through the heartbeat so `/api/health`
+ * surfaces persona evaluation timeouts and failures.
+ */
+export interface CouncilCycleSummary {
+  evaluations: number;
+  stakes: number;
+  timeouts: number;
+  failures: number;
+  /** Persona slugs that hit the per-persona evaluation deadline in this cycle. */
+  timedOutPersonas?: string[];
+}
+
 export interface FailureWindow {
   attempts: number;
   failures: number;
@@ -219,6 +232,32 @@ export function traderCycleError(summary: TraderCycleSummary): string | undefine
 /** Human-readable detail for a healthy trader cycle, for the heartbeat payload. */
 export function traderCycleDetail(summary: TraderCycleSummary): string {
   return `personas=${summary.personasRun} stakes=${summary.stakes} skips=${summary.skips} failures=${summary.failures}`;
+}
+
+/** Type guard for a council cycle summary returned by `poll()`. */
+export function isCouncilCycleSummary(value: unknown): value is CouncilCycleSummary {
+  if (!value || typeof value !== "object") return false;
+  const r = value as Partial<Record<keyof CouncilCycleSummary, unknown>>;
+  const keys = ["evaluations", "stakes", "timeouts", "failures"] as const;
+  return keys.every((k) => typeof r[k] === "number");
+}
+
+/**
+ * Map a council cycle summary to a heartbeat error string when any persona
+ * evaluation timed out, or undefined when the cycle completed without timeouts.
+ */
+export function councilCycleError(summary: CouncilCycleSummary): string | undefined {
+  if (summary.timeouts <= 0) return undefined;
+  const personas =
+    summary.timedOutPersonas && summary.timedOutPersonas.length > 0
+      ? `: ${summary.timedOutPersonas.join(", ")}`
+      : "";
+  return `council cycle had ${summary.timeouts} persona timeout(s)${personas}`;
+}
+
+/** Human-readable detail for a council cycle, for the heartbeat payload. */
+export function councilCycleDetail(summary: CouncilCycleSummary): string {
+  return `evaluations=${summary.evaluations} stakes=${summary.stakes} timeouts=${summary.timeouts} failures=${summary.failures}`;
 }
 
 function rateAlarm(
