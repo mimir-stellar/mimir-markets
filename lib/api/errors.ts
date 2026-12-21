@@ -42,6 +42,7 @@ export type ApiErrorCode =
   | "unauthenticated"
   | "nonce_reused"
   | "request_expired"
+  | "clock_skew"
   | "forbidden"
   | "capability_missing"
   | "agent_revoked"
@@ -86,6 +87,9 @@ const SPECS: Record<ApiErrorCode, ErrorSpec> = {
   nonce_reused: { status: 401, retryable: false },
   // A fresh request WOULD work, so this one is retryable — with a new timestamp.
   request_expired: { status: 401, retryable: true, retryAfterSeconds: 0, recoveryAction: "refresh_request" },
+  // Timestamp is ahead of the server clock beyond tolerance. Distinct from expiry
+  // so clients can correct clock skew instead of only refreshing timestamps.
+  clock_skew: { status: 401, retryable: true, retryAfterSeconds: 0, recoveryAction: "refresh_request" },
   forbidden: { status: 403, retryable: false },
   capability_missing: { status: 403, retryable: false },
   agent_revoked: { status: 403, retryable: false },
