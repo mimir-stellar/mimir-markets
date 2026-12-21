@@ -99,6 +99,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - run: npm run check:terms
+      - run: npm run check:worker-env-docs
       - run: npm run check:toolchains
       - run: npm run check:schema-snapshot
       # Locale completeness and driver parity guards: run once, not per tier.
