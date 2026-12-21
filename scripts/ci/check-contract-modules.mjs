@@ -328,7 +328,20 @@ export function discoverContractCrates(contractsRoot) {
 }
 
 /**
+ * @typedef {{ crate: string, module: string, reason: string }} UndeclaredTestModuleEntry
+ * @typedef {{ crate: string, module: string, function: string, reason: string, file?: string }} MissingModuleFunctionEntry
+ * @typedef {{ undeclaredTestModules: UndeclaredTestModuleEntry[], missingModuleFunctions: MissingModuleFunctionEntry[] }} ContractModulesAllowlist
+ */
+
+/**
  * Run both checks across all discovered crates under `contractsRoot`.
+ *
+ * @param {{
+ *   contractsRoot?: string,
+ *   allowlistPath?: string,
+ *   allowlist?: ContractModulesAllowlist | null,
+ *   repoRoot?: string,
+ * }} [options]
  */
 export function checkContractModules({
   contractsRoot = DEFAULT_CONTRACTS_ROOT,
