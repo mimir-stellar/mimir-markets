@@ -118,35 +118,26 @@ const persistentPeerReasoningCache = new Map<string, PersistedPeerReasoning>();
 export function peerReasoningCacheKey(
   claimId: number,
   buyerSlug: string,
-  statementDigest?: string,
+  statementDigest: string,
 ): string {
-  return statementDigest ? `${claimId}:${buyerSlug}:${statementDigest}` : `${claimId}:${buyerSlug}`;
+  return `${claimId}:${buyerSlug}:${statementDigest}`;
 }
 
 export function getCachedPeerReasoning(
   claimId: number,
   buyerSlug: string,
-  statementDigest?: string,
+  statementDigest: string,
 ): PeerReasoningRead[] | null {
-  if (statementDigest) {
-    const key = peerReasoningCacheKey(claimId, buyerSlug, statementDigest);
-    const hit = persistentPeerReasoningCache.get(key);
-    if (hit) return hit.reads;
-    return null;
-  }
-  for (const [, value] of persistentPeerReasoningCache) {
-    if (value.claimId === claimId && value.buyerSlug === buyerSlug) {
-      return value.reads;
-    }
-  }
-  return null;
+  const key = peerReasoningCacheKey(claimId, buyerSlug, statementDigest);
+  const hit = persistentPeerReasoningCache.get(key);
+  return hit ? hit.reads : null;
 }
 
 export function setCachedPeerReasoning(
   claimId: number,
   buyerSlug: string,
   reads: PeerReasoningRead[],
-  statementDigest = "",
+  statementDigest: string,
   nowMs = Date.now(),
 ): void {
   // Clear any existing entries for this claimId and buyerSlug so old digests are replaced
@@ -1312,7 +1303,7 @@ async function runPeerReasoningPass(args: BuyPeerReasoningArgs): Promise<PeerRea
     args.participantIdentities !== undefined;
   const cacheable = statementDigest !== undefined && !bindsCommitment;
   if (cacheable && !args.skipCache) {
-    const cached = getCachedPeerReasoning(args.claimId, args.buyer.slug, statementDigest);
+    const cached = getCachedPeerReasoning(args.claimId, args.buyer.slug, statementDigest!);
     if (cached && cached.length > 0) return { ...empty, outcomes: cached };
   }
 
@@ -1554,7 +1545,7 @@ async function runPeerReasoningPass(args: BuyPeerReasoningArgs): Promise<PeerRea
     totalPaidUnits,
   });
   if (cacheable && reads.length > 0) {
-    setCachedPeerReasoning(args.claimId, args.buyer.slug, reads, statementDigest);
+    setCachedPeerReasoning(args.claimId, args.buyer.slug, reads, statementDigest!);
   }
   if (nowFn() < deadlineAt) return pass(reads);
   const answered = new Set(reads.map((r) => r.sellerSlug));

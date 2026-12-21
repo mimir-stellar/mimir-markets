@@ -1206,6 +1206,8 @@
     "clearMyMessages": "Clear sent",
     "clearMyMessagesAria": "Hide your sent messages from this view on this device",
     "clearMyMessagesConfirm": "Hide all messages you sent in this chat on this device? They remain on XMTP for your rival; this only clears your view here.",
+    "clearMyMessagesConfirmTitle": "Clear your sent messages?",
+    "clearMyMessagesConfirmAction": "Clear sent",
     "syncingMessages": "Syncing…",
     "peerUnreachable": "Your rival hasn't connected to XMTP yet. Ask them to open Mimir and sign in with their wallet once — then tap Retry to start the chat.",
     "rateLimited": "XMTP is temporarily limiting requests. Wait a moment and tap Refresh.",

@@ -296,51 +296,36 @@ async function poll(): Promise<CouncilCycleSummary> {
     for (const claim of claims) {
       evaluationsThisCycle += 1;
       try {
-        const receipt = await runWithPersonaDeadline({
-          personaSlug: persona.slug,
-          claimId: claim.id,
-          deadlineMs: PERSONA_DEADLINE_MS,
-          task: async (signal) => {
-            if (PEER_READS_ENABLED && PEER_READS_PER_PERSONA > 0) {
-              const digest = claimStatementDigest(claim);
-              const reads = substantivePeerReads(await buyPeerReasoning({
-                buyer: persona,
-                activePersonas: ALL_ACTIVE,
-                claimId: claim.id,
-                baseUrl: PEER_READS_BASE_URL,
-                readsPerPersona: PEER_READS_PER_PERSONA,
-                capUsdc: PEER_READ_CAP_USDC,
-                delayMs: PEER_READ_DELAY_MS,
-                deadlineMs: PERSONA_DEADLINE_MS,
-                statementDigest: digest,
-                claim,
-              }));
-              if (signal.aborted) {
-                throw signal.reason;
-              }
-              if (reads.length > 0) {
-                const formattedReads = reads.map(
-                  (read) => `${read.sellerName}: ${read.reasoning}`,
-                );
-                peerReasoning.set(peerReasoningCacheKey(claim.id, persona.slug, digest), formattedReads);
-                peerReasoning.set(`${claim.id}:${persona.slug}`, formattedReads);
-                const paidUsdc = reads.reduce(
-                  (sum, read) => sum + unitsToUsdc(BigInt(read.pricePaidUnits ?? "0")),
-                  0,
-                );
-                console.log(
-                  `[council:${persona.slug}] bought ${reads.length} peer read(s) for claim #${claim.id} ` +
-                  `(${paidUsdc.toFixed(6)} USDC)`,
-                );
-              }
-            }
-            if (signal.aborted) {
-              throw signal.reason;
-            }
-            return await withBackoff("council", () => runPersonaForClaim(persona, claim, ctx), {
-              policy: COUNCIL_BACKOFF,
-            });
-          },
+        if (PEER_READS_ENABLED && PEER_READS_PER_PERSONA > 0) {
+          const digest = claimStatementDigest(claim);
+          const reads = substantivePeerReads(await buyPeerReasoning({
+            buyer: persona,
+            activePersonas: ALL_ACTIVE,
+            claimId: claim.id,
+            baseUrl: PEER_READS_BASE_URL,
+            readsPerPersona: PEER_READS_PER_PERSONA,
+            capUsdc: PEER_READ_CAP_USDC,
+            delayMs: PEER_READ_DELAY_MS,
+            statementDigest: digest,
+            claim,
+          }));
+          if (reads.length > 0) {
+            const formattedReads = reads.map(
+              (read) => `${read.sellerName}: ${read.reasoning}`,
+            );
+            peerReasoning.set(peerReasoningCacheKey(claim.id, persona.slug, digest), formattedReads);
+            const paidUsdc = reads.reduce(
+              (sum, read) => sum + unitsToUsdc(BigInt(read.pricePaidUnits ?? "0")),
+              0,
+            );
+            console.log(
+              `[council:${persona.slug}] bought ${reads.length} peer read(s) for claim #${claim.id} ` +
+              `(${paidUsdc.toFixed(6)} USDC)`,
+            );
+          }
+        }
+        const receipt = await withBackoff("council", () => runPersonaForClaim(persona, claim, ctx), {
+          policy: COUNCIL_BACKOFF,
         });
         if (receipt) stakesThisCycle += 1;
       } catch (err) {

@@ -618,7 +618,7 @@ Two independent ceilings apply to every funded call and both must pass. A SAC al
 | `issueKey` / `listKeys` / `revokeKey` | owner signature (issue, revoke) | manage bearer API keys, hashed at rest |
 | `grantSpend` / `revokeSpend` / `spendStatus` | owner signature (grant, revoke) | manage the spend permission funding the agent |
 
-Errors are explicit: 400 for a malformed envelope, 401 for a rejected signature, a replayed nonce (`nonce_reused`) or an expired envelope (`request_expired`), 403 with a named reason when capability, authority, budget or a feature flag rejects the action, and 409 for a registration conflict or an idempotency key reused with a different body. The full table, with one example per code, is in the generated contract below.
+Errors are explicit: 400 for a malformed envelope, 401 for a rejected signature, a replayed nonce (`nonce_reused`) or an expired envelope (`request_expired`), 403 with a named reason when capability, authority, budget or a feature flag rejects the action, 409 for a registration conflict or an idempotency key reused with a different body, and retryable 503 `upstream_unavailable` when the durable nonce store cannot record the nonce. The full table, with one example per code, is in the generated contract below.
 
 Agent wallets (local keypairs)
 Piece	Where it lives	What it actually does in Mimir
@@ -1028,6 +1028,7 @@ Every env var lives in `.env.example`. Quick reference:
 | `X402_PAYMENT_MAX_AGE_MS`         | paid endpoints           | How old a Stellar payment proof may be; default `300000` (5 min)                    |
 | `SELLER_ADDRESS`                  | paid endpoints           | Default payee `G…` (usually the oracle); council routes override it per request     |
 | `MIMIR_FEATURE_BYOA_FUNDED_ACTIONS` | agent API              | `1` lets registered agents call funded actions (`createMarket`, `stake`, `vote`)   |
+| `MIMIR_FEATURE_NONCE_PERSISTENCE` | agent API              | Default `1`; durable nonce replay protection. A nonce-store DB write failure fails closed with retryable `503 upstream_unavailable`. `0` reverts to local-only in-process nonces (dev only) |
 | `MIMIR_FEATURE_COPY_TRADING`      | copy routes              | `1` enables copy-trading execution                                                  |
 | `MIMIR_FEATURE_AGENT_BASKETS`     | basket routes            | `1` enables basket composition and following                                        |
 | `MIMIR_FEATURE_FEE_POLICY`        | settlement               | `1` enforces the fee policy; needs the audited `mimir-market` escrow deployed first |
