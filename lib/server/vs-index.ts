@@ -31,6 +31,8 @@ import {
   upsertClaimsBatch,
   upsertChallengers,
   type ChallengerRow,
+  claimCursorPosition,
+  type ClaimKeysetCursor,
   type ClaimFilters,
   type ClaimRow,
 } from "@/lib/db";
@@ -132,7 +134,7 @@ type ReconcileResult = {
 export type VSFeedSnapshot = {
   items: VSData[];
   cache: VSCacheFreshness;
-  nextCursor?: number | null;
+  nextCursor?: ClaimKeysetCursor | null;
 };
 
 export type VSDetailSnapshot = {
@@ -965,7 +967,7 @@ export type VsSort = "newest" | "expiring" | "updated";
 
 export interface VsFeedOptions {
   forceRefresh?: boolean;
-  cursor?: number;
+  cursor?: number | ClaimKeysetCursor;
   limit?: number;
   category?: string;
   states?: string[];
@@ -991,7 +993,7 @@ export async function getVsFeedSnapshot(
     
     const hasMore = rows.length > limit;
     const paginatedRows = hasMore ? rows.slice(0, limit) : rows;
-    const nextCursor = hasMore ? paginatedRows[paginatedRows.length - 1].id : null;
+    const nextCursor = hasMore ? claimCursorPosition(paginatedRows[paginatedRows.length - 1], orderBy) : null;
     
     const lastSyncAt = Number((await getSyncMeta("last_sync_at")) ?? "0");
     const shouldRefresh =
@@ -1000,7 +1002,7 @@ export async function getVsFeedSnapshot(
       !lastSyncAt ||
       !isFresh(lastSyncAt, LIST_FRESHNESS_MS);
     
-    if (forceRefresh || rows.length === 0) {
+    if (forceRefresh || (rows.length === 0 && cursor === undefined)) {
       await reconcileVsIndex();
       const refreshedRows = await getClaimsByFilter({
         visibility: "public",
@@ -1013,7 +1015,7 @@ export async function getVsFeedSnapshot(
       });
       const refreshedHasMore = refreshedRows.length > limit;
       const refreshedPaginatedRows = refreshedHasMore ? refreshedRows.slice(0, limit) : refreshedRows;
-      const refreshedNextCursor = refreshedHasMore ? refreshedPaginatedRows[refreshedPaginatedRows.length - 1].id : null;
+      const refreshedNextCursor = refreshedHasMore ? claimCursorPosition(refreshedPaginatedRows[refreshedPaginatedRows.length - 1], orderBy) : null;
       const projection = await getProjectionCompleteness();
     
       return {
@@ -1041,6 +1043,7 @@ export async function getVsFeedSnapshot(
     // Silent before: a DB outage (unset/expired DATABASE_URL, paused Neon) here
     // makes markets + stats + revenue all go dark with zero log. Surface it.
     console.error("[vs-index] getVsFeedSnapshot DB read failed:", err instanceof Error ? err.message : err);
+    if (cursor !== undefined) throw err;
     if (forceRefresh) {
       return {
         items: (await refreshVSIndex()).items,

@@ -5,7 +5,7 @@ CAIP-2 stellar:testnet).
 
 See docs/STELLAR_NETWORK.md for the one-page architecture reference.
 
-See `docs/openapi-public-v1.yaml` (generated from `lib/ops/public-api-openapi.ts`) and `docs/PUBLIC_API.md` (when present) for the public read endpoints (`/api/capabilities`, `/api/vs`, `/api/vs/[id]`, `/api/vs/[id]/reasoning`, `/api/vs/user/[address]`, `/api/challenge-opportunities`, `/api/performance/[address]`, `/api/baskets`, `/api/payments/revenue`, `/api/health`), their params, response shapes, error envelope, `Cache-Control` headers, and rate-limit tier (`public_read`). Private claims require the `invite` parameter. `GET /api/capabilities` serves the versioned (`mimir.capabilities.v1`) capability discovery document covering supported schema versions, Stellar network/USDC asset metadata, and reviewed public/x402/agent endpoints with strict secret/admin redaction.
+See `docs/openapi-public-v1.yaml` (generated from `lib/ops/public-api-openapi.ts`) and `docs/PUBLIC_API.md` (when present) for the public read endpoints (`/api/capabilities`, `/api/vs`, `/api/vs/[id]`, `/api/vs/[id]/activity`, `/api/vs/[id]/reasoning`, `/api/vs/user/[address]`, `/api/challenge-opportunities`, `/api/performance/[address]`, `/api/baskets`, `/api/payments/revenue`, `/api/health`), their params, response shapes, error envelope, `Cache-Control` headers, and rate-limit tier (`public_read`). Private claims require the `invite` parameter (`/api/vs/[id]/activity` takes the key in the `x-invite-key` header instead). `GET /api/capabilities` serves the versioned (`mimir.capabilities.v1`) capability discovery document covering supported schema versions, Stellar network/USDC asset metadata, and reviewed public/x402/agent endpoints with strict secret/admin redaction.
 
 Repository layout
 Path	Purpose
@@ -477,14 +477,24 @@ The autonomous market-creator agent ([`agents/market-creator/`](../agents/market
 
 ### Environment variables
 
+Numeric market-creator settings are validated at startup with the strict env parser (`lib/config/env-number.ts`); malformed or out-of-range values (including `CRYPTO_MIN_THRESHOLD_RATIO > CRYPTO_MAX_THRESHOLD_RATIO`) fail fast on boot.
+
 | Variable | Default | Effect |
 |----------|---------|--------|
 | `MARKET_CREATOR_STATE_DIR` | unset (in-memory only) | Directory where durable market creation intents and statement digests are persisted across worker cycles. |
 | `MARKET_CREATOR_AUTONOMOUS` | `""` (disabled) | When set to `"1"`, enables autonomous on-chain market publication. Defaults to proposal-only shadow mode. |
-| `CREATOR_STAKE_USDC` | `2` | Initial USDC stake pledged by the creator per opened market. |
-| `MAX_CLAIMS_PER_RUN` | `5` | Maximum number of candidate markets created per execution cycle. |
-| `MAX_ACTIVE_CLAIMS` | `30` | Maximum unresolved joinable claims allowed before skipping new market creation. |
-| `MARKET_CREATE_DELAY_MS` | `600000` (10m) | Pacing cooldown between consecutive market creation transactions. |
+| `CREATOR_STAKE_USDC` | `2` | Initial USDC stake pledged by the creator per opened market (`>= 2`). |
+| `MAX_CLAIMS_PER_RUN` | `5` | Maximum number of candidate markets created per execution cycle (integer `>= 1`). |
+| `MAX_ACTIVE_CLAIMS` | `30` | Maximum unresolved joinable claims allowed before skipping new market creation (integer `>= 1`). |
+| `RUN_INTERVAL_HOURS` | `6` | Hours between market-creator polling cycles (`> 0`). |
+| `MARKET_CREATOR_MAX_CHALLENGERS` | `10` | Maximum challengers per opened market (integer in `[1, 100]`). |
+| `CRYPTO_MIN_THRESHOLD_RATIO` | `0.65` | Lower bound multiplier against live CoinGecko price (`> 0`, `<= CRYPTO_MAX_THRESHOLD_RATIO`). |
+| `CRYPTO_MAX_THRESHOLD_RATIO` | `1.35` | Upper bound multiplier against live CoinGecko price (`> 0`, `>= CRYPTO_MIN_THRESHOLD_RATIO`). |
+| `MARKET_CREATE_DELAY_MS` | `600000` (10m) | Pacing cooldown between consecutive market creation transactions (integer `>= 0`). |
+| `MARKET_CANCEL_DELAY_MS` | `60000` (1m) | Pacing cooldown between consecutive stale-market cancel transactions (integer `>= 0`). |
+| `MARKET_CREATOR_PREFLIGHT_MIN_SCORE` | `60` | Minimum average council preflight score required to keep a candidate (`[0, 100]`). |
+| `MARKET_CREATOR_PREFLIGHT_CAP_USDC` | `0.005` | Maximum accepted USDC price per council preflight opinion (`>= 0`). |
+| `MARKET_CREATOR_PREFLIGHT_DELAY_MS` | `30000` (30s) | Delay between sequential paid preflight persona requests (integer `>= 0`). |
 
 ## Demo seed claims
 

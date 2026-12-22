@@ -77,16 +77,25 @@ pub fn pool_share(
 /// Read the accrued / claimed / outstanding fee values for `recipient`.
 ///
 /// Values are exact atomic integers read from contract state, which remains
-/// authoritative. `outstanding` is derived as `accrued - claimed` and is never
-/// negative under the invariant that claims never exceed accruals.
-pub fn fee_balance(env: &Env, recipient: &Address) -> FeeBalance {
+/// authoritative. Returns `Error::FeeLedgerInconsistent` if `claimed` exceeds
+/// `accrued` (or either counter is negative) instead of returning a negative
+/// outstanding balance silently.
+pub fn fee_balance(env: &Env, recipient: &Address) -> Result<FeeBalance, Error> {
     let accrued = storage::get_accrued_fees(env, recipient);
     let claimed = storage::get_claimed_fees(env, recipient);
-    FeeBalance {
+    let outstanding = checked_collectible(accrued, claimed)?;
+    Ok(FeeBalance {
         accrued,
         claimed,
-        outstanding: accrued - claimed,
+        outstanding,
+    })
+}
+
+fn checked_collectible(accrued: i128, claimed: i128) -> Result<i128, Error> {
+    if accrued < 0 || claimed < 0 || claimed > accrued {
+        return Err(Error::FeeLedgerInconsistent);
     }
+    accrued.checked_sub(claimed).ok_or(Error::Overflow)
 }
 
 /// The fee split for a gross payout, without accruing anything. Returns
@@ -435,13 +444,15 @@ pub fn fee_liability_summary(env: &Env) -> Result<FeeLiabilitySummary, Error> {
     let usdc = storage::usdc(env)?;
     let platform_accrued = storage::platform_fees_accrued(env);
     let platform_claimed = storage::platform_fees_claimed(env);
-    let platform_collectible = (platform_accrued - platform_claimed).max(0);
+    let platform_collectible = checked_collectible(platform_accrued, platform_claimed)?;
 
     let agent_owner_accrued = storage::agent_owner_fees_accrued(env);
     let agent_owner_claimed = storage::agent_owner_fees_claimed(env);
-    let agent_owner_collectible = (agent_owner_accrued - agent_owner_claimed).max(0);
+    let agent_owner_collectible = checked_collectible(agent_owner_accrued, agent_owner_claimed)?;
 
-    let total_collectible_fees = platform_collectible + agent_owner_collectible;
+    let total_collectible_fees = platform_collectible
+        .checked_add(agent_owner_collectible)
+        .ok_or(Error::Overflow)?;
     let user_principal = escrow::user_principal(env, &usdc, total_collectible_fees);
     let total_withdrawable = storage::total_withdrawable(env);
 
@@ -476,7 +487,7 @@ pub fn fee_liability_by_class(
             storage::agent_owner_fees_claimed(env),
         ),
     };
-    let collectible = (accrued - claimed).max(0);
+    let collectible = checked_collectible(accrued, claimed)?;
     Ok(FeeClassLiability {
         recipient_class,
         accrued,
@@ -491,20 +502,21 @@ mod tests {
 
     // Pure-arithmetic boundary checks for the fee ledger view semantics.
     // The FeeBalance derivation is `outstanding = accrued - claimed`; these
-    // assertions pin the three distinct states the issue requires.
+    // assertions pin the zero, consistent, and inconsistent states.
 
-    fn balance(accrued: i128, claimed: i128) -> FeeBalance {
-        FeeBalance {
+    fn balance(accrued: i128, claimed: i128) -> Result<FeeBalance, Error> {
+        let outstanding = checked_collectible(accrued, claimed)?;
+        Ok(FeeBalance {
             accrued,
             claimed,
-            outstanding: accrued - claimed,
-        }
+            outstanding,
+        })
     }
 
     #[test]
     fn no_accrual_is_distinct_from_fully_claimed() {
-        let never = balance(0, 0);
-        let fully_claimed = balance(500, 500);
+        let never = balance(0, 0).unwrap();
+        let fully_claimed = balance(500, 500).unwrap();
         assert_eq!(never.accrued, 0);
         assert_eq!(never.outstanding, 0);
         assert_eq!(fully_claimed.accrued, 500);
@@ -514,8 +526,15 @@ mod tests {
 
     #[test]
     fn partial_claim_leaves_exact_outstanding() {
-        let partial = balance(1_000_000, 250_000);
+        let partial = balance(1_000_000, 250_000).unwrap();
         assert_eq!(partial.outstanding, 750_000);
+    }
+
+    #[test]
+    fn claimed_exceeding_accrued_reports_inconsistency() {
+        assert_eq!(balance(0, 1).err(), Some(Error::FeeLedgerInconsistent));
+        assert_eq!(balance(500, 501).err(), Some(Error::FeeLedgerInconsistent));
+        assert_eq!(balance(-1, 0).err(), Some(Error::FeeLedgerInconsistent));
     }
 
     #[test]

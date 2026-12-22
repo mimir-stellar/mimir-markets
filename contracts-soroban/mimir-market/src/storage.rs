@@ -712,3 +712,36 @@ pub fn set_claim_history_entry(env: &Env, entry: &ClaimTransition) {
         .persistent()
         .extend_ttl(&key, BUMP_THRESHOLD, BUMP_EXTEND);
 }
+
+/// Extend the TTL of one history entry if it is still present.
+///
+/// Returns `true` when the entry existed and was bumped, `false` when it is
+/// absent (never written or archived after its TTL lapsed). Never writes or
+/// creates an entry, so it is safe to call on archived gaps.
+pub fn bump_claim_history_entry(env: &Env, id: u64, seq: u32) -> bool {
+    let key = DataKey::ClaimHistoryEntry(id, seq);
+    if env.storage().persistent().has(&key) {
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, BUMP_THRESHOLD, BUMP_EXTEND);
+        true
+    } else {
+        false
+    }
+}
+
+/// Extend the TTL of a claim's history head if it is still present.
+///
+/// Returns `true` when the head existed and was bumped, `false` otherwise.
+/// Never writes or creates an entry.
+pub fn bump_claim_history_head(env: &Env, id: u64) -> bool {
+    let key = DataKey::ClaimHistoryHead(id);
+    if env.storage().persistent().has(&key) {
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, BUMP_THRESHOLD, BUMP_EXTEND);
+        true
+    } else {
+        false
+    }
+}
