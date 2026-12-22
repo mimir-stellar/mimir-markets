@@ -16,6 +16,33 @@ import type { SequenceReservation, ReservationState } from "../../lib/agents/seq
 import fs from "node:fs";
 import path from "node:path";
 
+/**
+ * Parse `TRADER_DRY_RUN` strictly so an unrecognized spelling (such as `"true"`
+ * or `"yes"`) fails closed at startup instead of silently trading live.
+ *
+ * Accepted values:
+ * - `"1"` → dry-run enabled (`true`)
+ * - `undefined`, `""`, `"0"` → live trading (`false`)
+ * - anything else → throws an Error
+ */
+export function parseTraderDryRun(raw: string | undefined): boolean {
+  if (raw === undefined || raw === "" || raw === "0") {
+    return false;
+  }
+  if (raw === "1") {
+    return true;
+  }
+  throw new Error(
+    `Invalid TRADER_DRY_RUN value ${JSON.stringify(raw)}. ` +
+      `Expected "1" (dry-run), "0", or unset/empty (live). Refusing to start.`,
+  );
+}
+
+/** Human-readable startup mode label for the trader worker banner. */
+export function describeTraderMode(dryRun: boolean): string {
+  return dryRun ? "DRY RUN (no stakes, no paid reads)" : "LIVE (real USDC stakes)";
+}
+
 export interface JoinableClaimCandidate {
   id: number;
   deadline: number;

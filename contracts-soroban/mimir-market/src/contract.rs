@@ -252,6 +252,10 @@ impl MimirMarket {
     /// seq 1 were never recorded on chain (claim predates history tracking),
     /// and `missing_seq` names an archived entry the page stopped at.
     /// Unknown claim ids return `Error::ClaimNotFound`.
+    ///
+    /// This read only extends TTLs inside a submitted transaction; callers that
+    /// read through simulation (e.g. indexers) can keep entries alive with
+    /// [`Self::bump_claim_history`].
     pub fn get_claim_history(
         env: Env,
         claim_id: u64,
@@ -259,6 +263,28 @@ impl MimirMarket {
         limit: u32,
     ) -> Result<ClaimHistoryPage, Error> {
         claim_history::get_page(&env, claim_id, cursor, limit)
+    }
+
+    /// Permissionless TTL bump for a claim's history entries (#1135).
+    ///
+    /// Extends the TTL of the claim's history head and of up to
+    /// `MAX_HISTORY_PAGE_SIZE` present entries starting at `from_seq`.
+    /// Requires no auth (no `Address` argument, no `require_auth`), moves no
+    /// funds and mutates no claim state beyond ledger TTLs.
+    ///
+    /// Bounded: a `count` larger than `MAX_HISTORY_PAGE_SIZE` is refused with
+    /// `Error::HistoryPageTooLarge` before any storage read, and `count = 0`
+    /// bumps nothing and returns `0`. `from_seq = 0` is treated as seq `1`.
+    /// Archived entries inside the range are skipped without failing; the
+    /// return value is the number of entries whose TTL was actually bumped.
+    /// Unknown claim ids return `Error::ClaimNotFound`.
+    pub fn bump_claim_history(
+        env: Env,
+        claim_id: u64,
+        from_seq: u32,
+        count: u32,
+    ) -> Result<u32, Error> {
+        claim_history::bump_history(&env, claim_id, from_seq, count)
     }
 
     /// Preview payout aggregate and completeness for a creator's claim history.

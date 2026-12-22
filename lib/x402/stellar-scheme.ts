@@ -788,6 +788,12 @@ async function settledInLedger(network: string, transaction: string): Promise<bo
  */
 export class ExactStellarScheme implements SchemeNetworkServer {
   readonly scheme = X402_SCHEME;
+  // No on-wire asset transfer method; "authorization" keeps the verify-before,
+  // settle-after-handler order @x402/core used before payment flows existed.
+  readonly defaultAssetTransferMethod = "default";
+  readonly paymentFlows = {
+    default: { supported: ["authorization"], default: "authorization" },
+  } as const;
 
   parsePrice(price: Price, _network: Network): Promise<AssetAmount> {
     return Promise.resolve(parseUsdcPrice(price));

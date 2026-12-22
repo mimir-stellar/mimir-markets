@@ -5,7 +5,7 @@ CAIP-2 stellar:testnet).
 
 See docs/STELLAR_NETWORK.md for the one-page architecture reference.
 
-See `docs/openapi-public-v1.yaml` (generated from `lib/ops/public-api-openapi.ts`) and `docs/PUBLIC_API.md` (when present) for the public read endpoints (`/api/capabilities`, `/api/vs`, `/api/vs/[id]`, `/api/vs/[id]/reasoning`, `/api/vs/user/[address]`, `/api/challenge-opportunities`, `/api/performance/[address]`, `/api/baskets`, `/api/payments/revenue`, `/api/health`), their params, response shapes, error envelope, `Cache-Control` headers, and rate-limit tier (`public_read`). Private claims require the `invite` parameter. `GET /api/capabilities` serves the versioned (`mimir.capabilities.v1`) capability discovery document covering supported schema versions, Stellar network/USDC asset metadata, and reviewed public/x402/agent endpoints with strict secret/admin redaction.
+See `docs/openapi-public-v1.yaml` (generated from `lib/ops/public-api-openapi.ts`) and `docs/PUBLIC_API.md` (when present) for the public read endpoints (`/api/capabilities`, `/api/vs`, `/api/vs/[id]`, `/api/vs/[id]/activity`, `/api/vs/[id]/reasoning`, `/api/vs/user/[address]`, `/api/challenge-opportunities`, `/api/performance/[address]`, `/api/baskets`, `/api/payments/revenue`, `/api/health`), their params, response shapes, error envelope, `Cache-Control` headers, and rate-limit tier (`public_read`). Private claims require the `invite` parameter (`/api/vs/[id]/activity` takes the key in the `x-invite-key` header instead). `GET /api/capabilities` serves the versioned (`mimir.capabilities.v1`) capability discovery document covering supported schema versions, Stellar network/USDC asset metadata, and reviewed public/x402/agent endpoints with strict secret/admin redaction.
 
 Repository layout
 Path	Purpose
@@ -441,7 +441,7 @@ npm run workers
 | `TRADER_POLL_JITTER_MS` | `90000` (10% of interval) | Random spread in milliseconds applied to the cycle interval (unset defaults to 10% of `TRADER_POLL_INTERVAL_MS`; `0` restores fixed scheduling). |
 | `TRADER_MAX_STAKES_PER_CYCLE` | `1` | Maximum number of open claims each trader persona will challenge per cycle. |
 | `TRADER_MAX_PAID_READS_PER_CYCLE` | `3` | Maximum number of paid oracle second opinions bought per trader per cycle. Set to `0` to disable paid reads entirely. |
-| `TRADER_DRY_RUN` | `""` (disabled) | When set to `"1"`, logs decisions and planned stakes without broadcasting on-chain transactions or spending USDC. |
+| `TRADER_DRY_RUN` | `""` (live) | Accepted values: `"1"` (dry-run: logs decisions and planned stakes without broadcasting on-chain transactions or spending USDC), or `"0"` / `""` / unset (live trading). Any other value (such as `"true"` or `"false"`) is rejected at startup so a misconfigured dry-run flag never trades live. |
 | `TRADER_STATE_DIR` | `.mimir/traders` | Directory for durable trader state (`consumed-signals.json`). Consumed `(agentId, claimId)` signal identities are checked before x402 oracle quote purchase so repeat polling does not re-spend on already-completed decisions. |
 | `MIMIR_URL` | `""` | Base URL of the Mimir app instance (e.g. `http://localhost:3000`) used to buy x402 oracle second opinions via `POST /api/oracle`. Second-opinion purchase is skipped when unset or empty. |
 | `TRADER_BUY_ORACLE` | `"1"` (enabled) | Set to `"0"` to disable purchasing oracle second opinions over x402, evaluating claims using only persona reasoning. Any other value or unset enables oracle purchases. |
@@ -477,14 +477,24 @@ The autonomous market-creator agent ([`agents/market-creator/`](../agents/market
 
 ### Environment variables
 
+Numeric market-creator settings are validated at startup with the strict env parser (`lib/config/env-number.ts`); malformed or out-of-range values (including `CRYPTO_MIN_THRESHOLD_RATIO > CRYPTO_MAX_THRESHOLD_RATIO`) fail fast on boot.
+
 | Variable | Default | Effect |
 |----------|---------|--------|
 | `MARKET_CREATOR_STATE_DIR` | unset (in-memory only) | Directory where durable market creation intents and statement digests are persisted across worker cycles. |
 | `MARKET_CREATOR_AUTONOMOUS` | `""` (disabled) | When set to `"1"`, enables autonomous on-chain market publication. Defaults to proposal-only shadow mode. |
-| `CREATOR_STAKE_USDC` | `2` | Initial USDC stake pledged by the creator per opened market. |
-| `MAX_CLAIMS_PER_RUN` | `5` | Maximum number of candidate markets created per execution cycle. |
-| `MAX_ACTIVE_CLAIMS` | `30` | Maximum unresolved joinable claims allowed before skipping new market creation. |
-| `MARKET_CREATE_DELAY_MS` | `600000` (10m) | Pacing cooldown between consecutive market creation transactions. |
+| `CREATOR_STAKE_USDC` | `2` | Initial USDC stake pledged by the creator per opened market (`>= 2`). |
+| `MAX_CLAIMS_PER_RUN` | `5` | Maximum number of candidate markets created per execution cycle (integer `>= 1`). |
+| `MAX_ACTIVE_CLAIMS` | `30` | Maximum unresolved joinable claims allowed before skipping new market creation (integer `>= 1`). |
+| `RUN_INTERVAL_HOURS` | `6` | Hours between market-creator polling cycles (`> 0`). |
+| `MARKET_CREATOR_MAX_CHALLENGERS` | `10` | Maximum challengers per opened market (integer in `[1, 100]`). |
+| `CRYPTO_MIN_THRESHOLD_RATIO` | `0.65` | Lower bound multiplier against live CoinGecko price (`> 0`, `<= CRYPTO_MAX_THRESHOLD_RATIO`). |
+| `CRYPTO_MAX_THRESHOLD_RATIO` | `1.35` | Upper bound multiplier against live CoinGecko price (`> 0`, `>= CRYPTO_MIN_THRESHOLD_RATIO`). |
+| `MARKET_CREATE_DELAY_MS` | `600000` (10m) | Pacing cooldown between consecutive market creation transactions (integer `>= 0`). |
+| `MARKET_CANCEL_DELAY_MS` | `60000` (1m) | Pacing cooldown between consecutive stale-market cancel transactions (integer `>= 0`). |
+| `MARKET_CREATOR_PREFLIGHT_MIN_SCORE` | `60` | Minimum average council preflight score required to keep a candidate (`[0, 100]`). |
+| `MARKET_CREATOR_PREFLIGHT_CAP_USDC` | `0.005` | Maximum accepted USDC price per council preflight opinion (`>= 0`). |
+| `MARKET_CREATOR_PREFLIGHT_DELAY_MS` | `30000` (30s) | Delay between sequential paid preflight persona requests (integer `>= 0`). |
 
 ## Demo seed claims
 
