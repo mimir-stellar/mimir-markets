@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { apiError, type ApiErrorResult } from "@/lib/api/errors";
+import { clientIpFrom } from "@/lib/api/origin";
 import { CATEGORIES } from "@/lib/constants";
 import { getVsFeedSnapshot, type VsFeedOptions, type VsSort } from "@/lib/server/vs-index";
 import { VS_CACHE_HEADERS } from "@/lib/server/vs-cache";
@@ -102,7 +103,7 @@ export function parseVsListParams(searchParams: URLSearchParams):
   if (cursor !== undefined && /^-?[\d.]+$/.test(cursor) && !(Number.isSafeInteger(Number(cursor)) && Number(cursor) > 0)) {
     return { kind: "error", ...apiError("invalid_request", "cursor must be a positive integer", { field: "cursor" }) };
   }
-  if (limit !== undefined && (isNaN(limit) || limit <= 0 || limit > 100)) {
+  if (limit !== undefined && (!Number.isSafeInteger(limit) || limit <= 0 || limit > 100)) {
     return { kind: "error", ...apiError("invalid_request", "limit must be between 1 and 100", { field: "limit" }) };
   }
 
@@ -142,7 +143,7 @@ export function parseVsListParams(searchParams: URLSearchParams):
 export async function GET(request: Request) {
   try {
     const { authorizeRequest } = await import("@/lib/api/policy");
-    const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || undefined;
+    const ip = clientIpFrom(request.headers);
     const gate = await authorizeRequest("public_read", { route: "/api/vs", ip });
     if (!gate.allowed && gate.error) {
       return NextResponse.json(gate.error.body, { status: gate.error.status, headers: gate.error.headers });
@@ -190,16 +191,7 @@ export async function GET(request: Request) {
       });
     }
 
-    const boundNextCursor =
-      nextCursor && items.length > 0
-        ? encodeCursor(
-            {
-              key: (items[items.length - 1] as { id: number }).id,
-              id: (items[items.length - 1] as { id: number }).id,
-            },
-            filters,
-          )
-        : nextCursor;
+    const boundNextCursor = nextCursor ? encodeCursor(nextCursor, filters) : null;
 
     return NextResponse.json(
       {

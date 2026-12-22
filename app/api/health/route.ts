@@ -9,16 +9,14 @@
  *
  * Returns 503 only when something is actually broken. A warning stays 200,
  * because a load balancer that pulls the app out of rotation over a slow research
- * source turns a degradation into an outage. A dependency probe that misses the
- * overall deadline follows the same rule: the response still arrives within the
- * bound, and the probe is reported as degraded (a warn alarm naming the group)
- * rather than as healthy or as missing.
+ * source turns a degradation into an outage.
  */
 
 import { NextResponse } from "next/server";
 
 import { getSettlementBacklog, getSyncMeta, isDbConfigured } from "@/lib/db";
 import {
+  createAgentBalanceCache,
   evaluateHealth,
   healthHttpStatus,
   healthProbeDeadlineMs,
@@ -26,15 +24,9 @@ import {
   probeWithDeadline,
   type FailureWindow,
   type HealthProbeGroup,
-  type HealthProbeTimers,
   type HealthSnapshot,
-  type WorkerBeat,
 } from "@/lib/ops/health";
-import {
-  readFailureWindow,
-  readWorkerBeats,
-  type TrackedDependency,
-} from "@/lib/ops/heartbeat";
+import { readFailureWindow, readWorkerBeats } from "@/lib/ops/heartbeat";
 import { readAgentBalances } from "@/lib/agent-wallets";
 import { isAccountAddress } from "@/lib/stellar";
 
@@ -43,50 +35,17 @@ export const dynamic = "force-dynamic";
 const EMPTY_WINDOW: FailureWindow = { attempts: 0, failures: 0 };
 
 /**
- * The dependency probes `/api/health` runs, injectable so the route's deadline
- * behavior is testable without a database, a Horizon client or a clock.
+ * Short-lived cache for agent USDC balance lookups so unauthenticated `/api/health`
+ * polls do not hit Horizon on every request. Uses default 30s TTL and 300s max age
+ * bound (falling back to `null` once older while keeping `agentBalanceAgesSec` visible).
  */
-export interface HealthRouteProbes {
-  isDbConfigured(): boolean;
-  readWorkerBeats(): Promise<WorkerBeat[]>;
-  getSyncMeta(key: string): Promise<string | null>;
-  getSettlementBacklog(): Promise<{ count: number; oldestOverdueSec: number } | null>;
-  readFailureWindow(dependency: TrackedDependency, nowMs: number): Promise<FailureWindow>;
-  readAgentBalances(address: string): Promise<{ usdc: number | null }>;
-}
+const agentBalanceCache = createAgentBalanceCache();
 
-function defaultHealthProbes(): HealthRouteProbes {
-  return {
-    isDbConfigured: () => isDbConfigured(),
-    readWorkerBeats: () => readWorkerBeats(),
-    getSyncMeta: (key) => getSyncMeta(key),
-    getSettlementBacklog: () => getSettlementBacklog(),
-    readFailureWindow: (dependency, nowMs) => readFailureWindow(dependency, nowMs),
-    readAgentBalances: (address) => readAgentBalances(address),
-  };
-}
+export async function GET() {
+  const nowMs = Date.now();
+  const deadlineMs = healthProbeDeadlineMs(process.env);
 
-export interface HealthRouteOptions {
-  /** Dependency probes; defaults wire the production readers. */
-  probes?: HealthRouteProbes;
-  /** Environment to read role keys and the deadline override from. */
-  env?: Record<string, string | undefined>;
-  /** Clock override, so deadline behavior is deterministic under test. */
-  nowMs?: number;
-  /** Overall probe deadline override; defaults to HEALTH_PROBE_DEADLINE_MS. */
-  deadlineMs?: number;
-  /** Timer injection, so tests can exercise the deadline without sleeping. */
-  timers?: HealthProbeTimers;
-}
-
-export async function GET(_request?: Request, opts: HealthRouteOptions = {}): Promise<Response> {
-  const probes = opts.probes ?? defaultHealthProbes();
-  const env = opts.env ?? process.env;
-  const nowMs = opts.nowMs ?? Date.now();
-  const deadlineMs = opts.deadlineMs ?? healthProbeDeadlineMs(env);
-  const timers = opts.timers ?? {};
-
-  if (!probes.isDbConfigured()) {
+  if (!isDbConfigured()) {
     // Without a database there are no signals at all, and pretending otherwise
     // would report a green probe for a system that cannot serve a single market.
     return NextResponse.json(
@@ -100,46 +59,47 @@ export async function GET(_request?: Request, opts: HealthRouteOptions = {}): Pr
   }
 
   const agentRoles = [
-    { name: "oracle", pub: env.ORACLE_PUBLIC ?? env.STELLAR_ORACLE_PUBLIC },
-    { name: "market_creator", pub: env.CREATOR_PUBLIC ?? env.STELLAR_CREATOR_PUBLIC },
+    { name: "oracle", pub: process.env.ORACLE_PUBLIC ?? process.env.STELLAR_ORACLE_PUBLIC },
+    { name: "market_creator", pub: process.env.CREATOR_PUBLIC ?? process.env.STELLAR_CREATOR_PUBLIC },
   ];
 
-  // Three probe groups run in parallel, and each group is bounded by the same
-  // overall deadline, so the response cannot be stalled by any single hung
-  // dependency read inside them.
+  // Three probe groups run in parallel, each bounded by the same overall
+  // deadline, so a single hung dependency read cannot stall the response.
   const [db, windows, balances] = await Promise.all([
     probeWithDeadline(
       Promise.all([
-        probes.readWorkerBeats().catch(() => [] as WorkerBeat[]),
-        probes.getSyncMeta("last_sync_at").catch(() => null),
-        probes.getSettlementBacklog().catch(() => null),
+        readWorkerBeats(),
+        getSyncMeta("last_sync_at").catch(() => null),
+        getSettlementBacklog().catch(() => null),
       ]),
       deadlineMs,
-      timers,
     ),
     probeWithDeadline(
       Promise.all([
-        probes.readFailureWindow("rpc", nowMs).catch(() => EMPTY_WINDOW),
-        probes.readFailureWindow("facilitator", nowMs).catch(() => EMPTY_WINDOW),
-        probes.readFailureWindow("sources", nowMs).catch(() => EMPTY_WINDOW),
+        readFailureWindow("rpc", nowMs),
+        readFailureWindow("facilitator", nowMs),
+        readFailureWindow("sources", nowMs),
       ]),
       deadlineMs,
-      timers,
     ),
     probeWithDeadline(
       Promise.all(
         agentRoles.map(async (role) => {
-          if (!role.pub || !isAccountAddress(role.pub)) return { name: role.name, balance: null };
-          try {
-            const bal = await probes.readAgentBalances(role.pub);
-            return { name: role.name, balance: bal.usdc };
-          } catch {
-            return { name: role.name, balance: null };
+          if (!role.pub || !isAccountAddress(role.pub)) {
+            return { name: role.name, balance: null, ageSec: null };
           }
+          const cached = await agentBalanceCache.get(
+            `${role.name}:${role.pub}`,
+            async () => {
+              const bal = await readAgentBalances(role.pub!);
+              return bal.usdc;
+            },
+            nowMs,
+          );
+          return { name: role.name, balance: cached.balance, ageSec: cached.ageSec };
         }),
       ),
       deadlineMs,
-      timers,
     ),
   ]);
 
@@ -177,7 +137,12 @@ export async function GET(_request?: Request, opts: HealthRouteOptions = {}): Pr
     rpc,
     facilitator,
     sources: sources ?? EMPTY_WINDOW,
-    ...(balancesTimedOut ? {} : { agentBalancesUsdc: Object.fromEntries(agentBalancesList.map((a) => [a.name, a.balance])) }),
+    ...(balancesTimedOut
+      ? {}
+      : {
+          agentBalancesUsdc: Object.fromEntries(agentBalancesList.map((a) => [a.name, a.balance])),
+          agentBalanceAgesSec: Object.fromEntries(agentBalancesList.map((a) => [a.name, a.ageSec])),
+        }),
     ...(timedOutProbes.length > 0 ? { timedOutProbes } : {}),
   };
 

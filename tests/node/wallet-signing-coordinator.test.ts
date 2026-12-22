@@ -202,6 +202,40 @@ function createSharedHarness(initialNow = INITIAL_NOW): SharedTestHarness {
   };
 }
 
+test("default tab and operation ids are crypto UUIDs and remain distinct", () => {
+  const createCoordinator = () =>
+    createWalletSigningCoordinator({
+      storage: null,
+      channel: null,
+      events: null,
+      timers: false,
+      now: () => INITIAL_NOW,
+    });
+
+  const firstCoordinator = createCoordinator();
+  const secondCoordinator = createCoordinator();
+  const firstLease = firstCoordinator.acquire({
+    account: ACCOUNT_A,
+    operationKind: "sign_transaction",
+  });
+  const secondLease = secondCoordinator.acquire({
+    account: ACCOUNT_A,
+    operationKind: "sign_transaction",
+  });
+
+  const uuidPattern =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  assert.match(firstCoordinator.tabId, /^tab-/);
+  assert.match(firstLease.operationId, /^op-/);
+  assert.match(firstCoordinator.tabId.slice(4), uuidPattern);
+  assert.match(firstLease.operationId.slice(3), uuidPattern);
+  assert.notEqual(firstCoordinator.tabId, secondCoordinator.tabId);
+  assert.notEqual(firstLease.operationId, secondLease.operationId);
+
+  assert.equal(firstLease.release(), true);
+  assert.equal(secondLease.release(), true);
+});
+
 test("single-tab acquire/release lifecycle and sequential operations", async () => {
   const harness = createSharedHarness();
   try {

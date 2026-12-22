@@ -11,6 +11,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { NextRequest } from "next/server";
+import {
+  defaultReasonCodeForDecision,
+  decisionForReviewStatus,
+  PROPOSAL_REVIEW_DECISIONS,
+  PROPOSAL_REVIEW_REASON_CODES,
+  toPublicProposalReviewHistoryEntry,
+  type ProposalReviewDecision,
+  type ProposalReviewHistoryRecord,
+  type ProposalReviewReasonCode,
+} from "../../lib/proposal-review-history";
 
 const CRON_SECRET = "test-cron-secret-0123456789abcdef";
 
@@ -134,6 +144,75 @@ function makeRequest(url: string, method = "GET", body?: unknown, bearer?: strin
 }
 
 installFakePool();
+
+test("maps every proposal review decision to its stable default reason code", () => {
+  const expected: ReadonlyArray<[ProposalReviewDecision, ProposalReviewReasonCode]> = [
+    ["accepted", "REVIEW_APPROVED"],
+    ["rejected", "REVIEW_REJECTED"],
+    ["superseded", "SUPERSEDED_BY_NEWER_PROPOSAL"],
+    ["expired", "REVIEW_DEADLINE_EXPIRED"],
+  ];
+
+  for (const [decision, reasonCode] of expected) {
+    assert.equal(defaultReasonCodeForDecision(decision), reasonCode);
+  }
+});
+
+test("maps every proposal review status and handles cancellation and unknown-status boundaries", () => {
+  const expected: ReadonlyArray<[string, ProposalReviewDecision | null]> = [
+    ["queued", null],
+    ["in_review", null],
+    ["approved", "accepted"],
+    ["rejected", "rejected"],
+    ["cancelled", "rejected"],
+    ["stale", "expired"],
+    ["dependency_failed", "rejected"],
+    ["unrecognized_status", null],
+  ];
+
+  for (const [status, decision] of expected) {
+    assert.equal(decisionForReviewStatus(status), decision);
+  }
+  assert.equal(decisionForReviewStatus("cancelled", { supersededByProposalId: "prop-new" }), "superseded");
+  assert.equal(decisionForReviewStatus("cancelled", { supersededByProposalId: null }), "rejected");
+});
+
+test("projects every decision and reason code without exposing private reviewer fields", () => {
+  for (const [decisionIndex, decision] of PROPOSAL_REVIEW_DECISIONS.entries()) {
+    for (const [reasonIndex, reasonCode] of PROPOSAL_REVIEW_REASON_CODES.entries()) {
+      const record: ProposalReviewHistoryRecord = {
+        id: decisionIndex * PROPOSAL_REVIEW_REASON_CODES.length + reasonIndex + 1,
+        proposalId: "prop-private-projection",
+        decision,
+        reasonCode,
+        recordedAt: 1_700_000_000_000,
+        supersededByProposalId: decision === "superseded" ? "prop-new" : null,
+        actorId: "S_PRIVATE_REVIEWER",
+        privateNote: "private reviewer note",
+      };
+      const entry = toPublicProposalReviewHistoryEntry(record);
+
+      assert.deepEqual(entry, {
+        id: record.id,
+        proposalId: record.proposalId,
+        decision,
+        reasonCode,
+        recordedAt: record.recordedAt,
+        supersededByProposalId: record.supersededByProposalId,
+      });
+      assert.deepEqual(Object.keys(entry), [
+        "id",
+        "proposalId",
+        "decision",
+        "reasonCode",
+        "recordedAt",
+        "supersededByProposalId",
+      ]);
+      assert.equal(JSON.stringify(entry).includes("S_PRIVATE_REVIEWER"), false);
+      assert.equal(JSON.stringify(entry).includes("private reviewer note"), false);
+    }
+  }
+});
 
 test("records accepted, rejected, superseded, and expired decisions via POST /api/proposals/review", async () => {
   reset();

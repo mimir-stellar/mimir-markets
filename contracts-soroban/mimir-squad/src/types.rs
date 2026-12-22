@@ -340,4 +340,8 @@ pub enum Error {
     /// `get_entitlements_page` was called with a `limit` above
     /// [`MAX_ENTITLEMENT_PAGE`]. Refused before reading any entitlement.
     PageTooLarge = 41,
+    /// `create_market` or `deposit` was called while the squad contract is
+    /// paused. Withdrawals and claims remain open so committed funds are never
+    /// stranded.
+    Paused = 42,
 }

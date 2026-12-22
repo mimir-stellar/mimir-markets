@@ -6,6 +6,7 @@ import {
 } from "@/lib/server/api-validation";
 import { apiError } from "@/lib/api/errors";
 import { authorizeRequest } from "@/lib/api/policy";
+import { clientIpFrom } from "@/lib/api/origin";
 import { triggerPostWriteRefresh } from "@/lib/server/vs-index";
 
 export const dynamic = "force-dynamic";
@@ -32,15 +33,6 @@ function markRefreshed(claimId: number, now = Date.now()): void {
   cooldowns.set(claimId, now + COOLDOWN_MS);
 }
 
-function clientIp(request: Request): string | undefined {
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) {
-    const first = forwarded.split(",")[0]?.trim();
-    if (first) return first;
-  }
-  return request.headers.get("x-real-ip") ?? undefined;
-}
-
 type RefreshBody = {
   claimId?: number;
   inviteKey?: string | null;
@@ -58,7 +50,7 @@ export async function POST(request: Request) {
   try {
     const auth = await authorizeRequest("public_read", {
       route: ROUTE,
-      ip: clientIp(request),
+      ip: clientIpFrom(request.headers),
     });
     if (!auth.allowed && auth.error) {
       return NextResponse.json(auth.error.body, {

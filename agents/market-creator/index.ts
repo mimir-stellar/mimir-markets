@@ -122,13 +122,16 @@ import {
   withBackoff,
 } from "../../lib/ops/backoff-policies";
 import { reconcileSettlements } from "../../lib/server/settlement-index";
+import { readEnvNumber } from "../../lib/config/env-number";
+import { requireMarketCreatorNumericConfig } from "../../lib/market-creator/numeric-config";
 
 // ── Config ────────────────────────────────────────────────────────────────────
 const CONTRACT_ID         = requireMarketContractId();
-const CREATOR_STAKE_USDC = Number(process.env.CREATOR_STAKE_USDC ?? "2");
-const MAX_CLAIMS_PER_RUN  = Number(process.env.MAX_CLAIMS_PER_RUN ?? "5");
-const MAX_ACTIVE_CLAIMS   = Number(process.env.MAX_ACTIVE_CLAIMS ?? "30");
-const RUN_INTERVAL_HOURS  = Number(process.env.RUN_INTERVAL_HOURS ?? "6");
+const NUMERIC_CONFIG      = requireMarketCreatorNumericConfig(process.env);
+const CREATOR_STAKE_USDC  = NUMERIC_CONFIG.creatorStakeUsdc;
+const MAX_CLAIMS_PER_RUN  = NUMERIC_CONFIG.maxClaimsPerRun;
+const MAX_ACTIVE_CLAIMS   = NUMERIC_CONFIG.maxActiveClaims;
+const RUN_INTERVAL_HOURS  = NUMERIC_CONFIG.runIntervalHours;
 const RUN_INTERVAL_MS     = RUN_INTERVAL_HOURS * 3600 * 1000;
 // ± around each run; unset = 10% of the interval, 0 = fixed scheduling.
 const POLL_JITTER_MS      = resolvePollJitterMs(RUN_INTERVAL_MS, process.env.MARKET_CREATOR_POLL_JITTER_MS);
@@ -163,7 +166,7 @@ const SHADOW_MODE         = process.env.MARKET_CREATOR_AUTONOMOUS !== "1";
 // no create_claim, no cancel transactions, no x402 preflight payments.
 const DRY_RUN             = isMarketCreatorDryRun(process.env);
 const SIDE_EFFECTS        = creatorSideEffectPolicy(DRY_RUN);
-const DEFAULT_MAX_CHALLENGERS = Number(process.env.MARKET_CREATOR_MAX_CHALLENGERS ?? "10");
+const DEFAULT_MAX_CHALLENGERS = NUMERIC_CONFIG.defaultMaxChallengers;
 /** U+001F, so a proposal id cannot be forged by a question containing the joiner. */
 const UNIT_SEPARATOR = String.fromCharCode(0x1f);
 
@@ -184,33 +187,21 @@ export const CONTRACT_MAX_CHALLENGERS = 100;
 export function parseMaxChallengers(
   raw: string | undefined,
 ): { ok: true; value: number } | { ok: false; error: string } {
-  const trimmed = (raw ?? "").trim();
-  const source = trimmed === "" ? "10" : trimmed;
-  const value = Number(source);
-  if (!Number.isInteger(value)) {
-    return {
-      ok: false,
-      error: `MARKET_CREATOR_MAX_CHALLENGERS must be an integer, got "${raw}"`,
-    };
-  }
-  if (value < 1 || value > CONTRACT_MAX_CHALLENGERS) {
-    return {
-      ok: false,
-      error:
-        `MARKET_CREATOR_MAX_CHALLENGERS must be between 1 and ` +
-        `${CONTRACT_MAX_CHALLENGERS} (contract MAX_CHALLENGERS), got ${value}`,
-    };
-  }
-  return { ok: true, value };
+  return readEnvNumber(
+    { MARKET_CREATOR_MAX_CHALLENGERS: raw },
+    "MARKET_CREATOR_MAX_CHALLENGERS",
+    {
+      default: 10,
+      min: 1,
+      max: CONTRACT_MAX_CHALLENGERS,
+      integer: true,
+    },
+  );
 }
 
-const _maxChallengers = parseMaxChallengers(process.env.MARKET_CREATOR_MAX_CHALLENGERS);
-if (!_maxChallengers.ok) {
-  throw new Error(`[market-creator] ${_maxChallengers.error}`);
-}
-const CRYPTO_MIN_THRESHOLD_RATIO = Number(process.env.CRYPTO_MIN_THRESHOLD_RATIO ?? "0.65");
-const CRYPTO_MAX_THRESHOLD_RATIO = Number(process.env.CRYPTO_MAX_THRESHOLD_RATIO ?? "1.35");
-const CREATE_DELAY_MS = Number(process.env.MARKET_CREATE_DELAY_MS ?? "600000");
+const CRYPTO_MIN_THRESHOLD_RATIO = NUMERIC_CONFIG.cryptoMinThresholdRatio;
+const CRYPTO_MAX_THRESHOLD_RATIO = NUMERIC_CONFIG.cryptoMaxThresholdRatio;
+const CREATE_DELAY_MS = NUMERIC_CONFIG.createDelayMs;
 /**
  * Who collects the agent-owner fee on markets this agent opens.
  *
@@ -238,15 +229,15 @@ function resolveFeeRecipient(): string | undefined {
   return configured;
 }
 const FEE_RECIPIENT = resolveFeeRecipient();
-const CANCEL_DELAY_MS = Number(process.env.MARKET_CANCEL_DELAY_MS ?? "60000");
+const CANCEL_DELAY_MS = NUMERIC_CONFIG.cancelDelayMs;
 const PREFLIGHT_ENABLED =
   false ||
   process.env.MARKET_CREATOR_PREFLIGHT === "1" || Boolean(process.env.MIMIR_BASE_URL?.trim());
 const PREFLIGHT_BASE_URL = process.env.MIMIR_BASE_URL ?? "http://localhost:3000";
-const PREFLIGHT_MIN_SCORE = Number(process.env.MARKET_CREATOR_PREFLIGHT_MIN_SCORE ?? "60");
-const PREFLIGHT_CAP_USDC = Number(process.env.MARKET_CREATOR_PREFLIGHT_CAP_USDC ?? "0.005");
+const PREFLIGHT_MIN_SCORE = NUMERIC_CONFIG.preflightMinScore;
+const PREFLIGHT_CAP_USDC = NUMERIC_CONFIG.preflightCapUsdc;
 const PREFLIGHT_PERSONAS = process.env.MARKET_CREATOR_PREFLIGHT_PERSONAS;
-const PREFLIGHT_DELAY_MS = Number(process.env.MARKET_CREATOR_PREFLIGHT_DELAY_MS ?? "30000");
+const PREFLIGHT_DELAY_MS = NUMERIC_CONFIG.preflightDelayMs;
 
 requireEnv(["CREATOR_SECRET"]);
 requireAnyLLMKey();

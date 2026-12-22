@@ -45,6 +45,11 @@ import { readAgentBalances } from "../../lib/agent-wallets";
 import { STELLAR_NETWORK, requireMarketContractId } from "../../lib/stellar";
 import { unitsToUsdc } from "../../lib/usdc";
 import { reportingPoll, runWorkerLoop } from "../../lib/ops/heartbeat";
+import {
+  councilCycleError,
+  isCouncilCycleSummary,
+  type CouncilCycleSummary,
+} from "../../lib/ops/health";
 import { resolvePollJitterMs } from "../../lib/ops/poll-jitter";
 import {
   BackoffError,
@@ -73,6 +78,10 @@ import {
   philosopherSecretEnv,
 } from "./philosophers";
 import { runPersonaForClaim } from "./shared/persona-runner";
+import {
+  PersonaEvaluationTimeoutError,
+  runWithPersonaDeadline,
+} from "./shared/persona-deadline";
 import { pruneEvidenceCache } from "./shared/evidence-cache";
 import {
   buyPeerReasoning,
@@ -118,6 +127,7 @@ const PEER_READS_BASE_URL  = process.env.MIMIR_BASE_URL ?? "http://localhost:300
 const PEER_READS_PER_PERSONA = CONFIG.peerReadsPerPersona;
 const PEER_READ_DELAY_MS   = CONFIG.peerReadDelayMs;
 const PEER_READ_CAP_USDC   = CONFIG.peerReadCapUsdc;
+const PERSONA_DEADLINE_MS  = CONFIG.personaDeadlineMs;
 const CONTRACT_ID          = requireMarketContractId();
 
 // ── Env guard ─────────────────────────────────────────────────────────────────
@@ -211,7 +221,7 @@ export function selectJoinableClaims(claims: ClaimOnChain[], now: number): Claim
 }
 
 // ── Poll loop ─────────────────────────────────────────────────────────────────
-async function poll(): Promise<void> {
+async function poll(): Promise<CouncilCycleSummary> {
   const now = Math.floor(Date.now() / 1000);
 
   let total: number;
@@ -263,7 +273,7 @@ async function poll(): Promise<void> {
   prunePeerReasoningCache(new Set(allClaims.map((claim) => claim.id)));
   if (allClaims.length === 0) {
     console.log("[council] No joinable claims this round.");
-    return;
+    return { evaluations: 0, stakes: 0, timeouts: 0, failures: 0, timedOutPersonas: [] };
   }
 
   // Focus on claims closest to settling — they're the most interesting for
@@ -276,10 +286,15 @@ async function poll(): Promise<void> {
     );
   }
 
+  let evaluationsThisCycle = 0;
   let stakesThisCycle = 0;
+  let timeoutsThisCycle = 0;
+  let failuresThisCycle = 0;
+  const timedOutPersonas: string[] = [];
 
   for (const persona of ALL_ACTIVE) {
     for (const claim of claims) {
+      evaluationsThisCycle += 1;
       try {
         if (PEER_READS_ENABLED && PEER_READS_PER_PERSONA > 0) {
           const digest = claimStatementDigest(claim);
@@ -299,7 +314,6 @@ async function poll(): Promise<void> {
               (read) => `${read.sellerName}: ${read.reasoning}`,
             );
             peerReasoning.set(peerReasoningCacheKey(claim.id, persona.slug, digest), formattedReads);
-            peerReasoning.set(`${claim.id}:${persona.slug}`, formattedReads);
             const paidUsdc = reads.reduce(
               (sum, read) => sum + unitsToUsdc(BigInt(read.pricePaidUnits ?? "0")),
               0,
@@ -315,9 +329,19 @@ async function poll(): Promise<void> {
         });
         if (receipt) stakesThisCycle += 1;
       } catch (err) {
-        if (err instanceof BackoffError) {
+        if (err instanceof PersonaEvaluationTimeoutError) {
+          timeoutsThisCycle += 1;
+          if (!timedOutPersonas.includes(persona.slug)) {
+            timedOutPersonas.push(persona.slug);
+          }
+          console.warn(
+            `[council:${persona.slug}] ${err.message} — skipping to next persona`,
+          );
+        } else if (err instanceof BackoffError) {
+          failuresThisCycle += 1;
           console.warn(`[council:${persona.slug}] ${describeBackoffError(err)} on claim #${claim.id}`);
         } else {
+          failuresThisCycle += 1;
           console.error(
             `[council:${persona.slug}] error on claim #${claim.id}:`,
             err instanceof Error ? err.message : err,
@@ -335,6 +359,14 @@ async function poll(): Promise<void> {
       ? `[council] Cycle complete — ${stakesThisCycle} new stakes submitted.`
       : "[council] Cycle complete — no new stakes.",
   );
+
+  return {
+    evaluations: evaluationsThisCycle,
+    stakes: stakesThisCycle,
+    timeouts: timeoutsThisCycle,
+    failures: failuresThisCycle,
+    timedOutPersonas,
+  };
 }
 
 // ── Entry ─────────────────────────────────────────────────────────────────────
@@ -348,6 +380,7 @@ async function main(): Promise<void> {
   console.log(`  Philosophers   : ${PHILOSOPHERS_ENABLED ? `${ACTIVE_PHILOSOPHERS.length} / ${PHILOSOPHER_PERSONAS.length}` : "off"}`);
   console.log(`  Max claims/cycle: ${MAX_CLAIMS_PER_CYCLE}`);
   console.log(`  Decision gap   : ${DECISION_DELAY_MS / 1000}s`);
+  console.log(`  Persona cutoff : ${PERSONA_DEADLINE_MS > 0 ? `${PERSONA_DEADLINE_MS / 1000}s` : "off"}`);
   console.log(`  Peer reads     : ${PEER_READS_ENABLED ? `${PEER_READS_PER_PERSONA}/persona via ${PEER_READS_BASE_URL}` : "off"}`);
   console.log(`  Peer read gap  : ${PEER_READ_DELAY_MS / 1000}s`);
   console.log(`  Poll every     : ${POLL_INTERVAL_MS / 1000}s`);
@@ -375,7 +408,11 @@ async function main(): Promise<void> {
   console.log("═══════════════════════════════════════════════\n");
 
   const safePoll = () =>
-    reportingPoll("council", "council", POLL_INTERVAL_MS / 1000, poll, { pause: "council_worker" });
+    reportingPoll("council", "council", POLL_INTERVAL_MS / 1000, poll, {
+      pause: "council_worker",
+      errorFrom: (result) =>
+        isCouncilCycleSummary(result) ? councilCycleError(result) : undefined,
+    });
 
   await runWorkerLoop({
     worker: "council",
