@@ -2,6 +2,32 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildCSP, parseCSP, validateCSP, FAIL_CLOSED_CSP, SECURITY_HEADERS } from "../../lib/csp";
 
+const cspConfig = require("../../lib/csp-config.js") as {
+  buildCSP: () => string;
+  SECURITY_HEADERS: Record<string, string>;
+};
+
+/** Directive-level diff between two CSP header strings, for drift failures. */
+function cspDirectiveDiff(expected: string, actual: string): string[] {
+  const expectedMap = parseCSP(expected);
+  const actualMap = parseCSP(actual);
+  const diffs: string[] = [];
+  for (const name of new Set([...expectedMap.keys(), ...actualMap.keys()])) {
+    const expectedValues = expectedMap.get(name);
+    const actualValues = actualMap.get(name);
+    if (expectedValues === undefined) {
+      diffs.push(`${name}: only in CommonJS config (${actualValues?.join(" ")})`);
+    } else if (actualValues === undefined) {
+      diffs.push(`${name}: only in lib/csp (${expectedValues.join(" ")})`);
+    } else if (expectedValues.join(" ") !== actualValues.join(" ")) {
+      diffs.push(
+        `${name}: lib/csp=[${expectedValues.join(" ")}] csp-config.js=[${actualValues.join(" ")}]`,
+      );
+    }
+  }
+  return diffs;
+}
+
 /**
  * CSP validation matrix — positive, negative, boundary, failure, regression.
  *
@@ -165,4 +191,24 @@ test("regression: CSP validation rejects object-src self (must be none)", () => 
   const result = validateCSP(bad);
   assert.equal(result.valid, false);
   assert.ok(result.errors.some(e => e.includes("object-src")));
+});
+
+test("regression: CommonJS CSP config matches lib/csp directives", () => {
+  const expected = buildCSP();
+  const actual = cspConfig.buildCSP();
+  const diffs = cspDirectiveDiff(expected, actual);
+  assert.deepEqual(diffs, [], `CSP drift between lib/csp.ts and lib/csp-config.js:\n${diffs.join("\n")}`);
+  assert.equal(actual, expected);
+  assert.equal(cspConfig.SECURITY_HEADERS["Content-Security-Policy"], expected);
+});
+
+test("boundary: directive diff names the drifted directive and both value sets", () => {
+  const drifted = buildCSP().replace("object-src 'none'", "object-src 'self'");
+  const diffs = cspDirectiveDiff(buildCSP(), drifted);
+  assert.deepEqual(diffs, ["object-src: lib/csp=['none'] csp-config.js=['self']"]);
+
+  const missing = buildCSP().replace("; media-src 'self'", "");
+  assert.deepEqual(cspDirectiveDiff(buildCSP(), missing), [
+    "media-src: only in lib/csp ('self')",
+  ]);
 });

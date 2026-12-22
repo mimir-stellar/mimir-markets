@@ -189,6 +189,8 @@ export interface UseVsDetailResult {
   activityLoading: boolean;
   /** Error message from the last activity fetch, or null. */
   activityError: string | null;
+  /** True when the displayed activity rows are from a previous load after a refresh failed. */
+  activityStale: boolean;
   /** Address whose trustline authorization was just cleared, so submit can say so. */
   authorizationClearedFor: string | null;
   intentReview: ChallengeIntentReview | null;
@@ -339,6 +341,8 @@ export function useVsDetail({
   const [activity, setActivity] = useState<ActivityRow[]>([]);
   const [activityLoading, setActivityLoading] = useState(false);
   const [activityError, setActivityError] = useState<string | null>(null);
+  const [activityStale, setActivityStale] = useState(false);
+  const hasActivityRef = useRef(false);
 
   // ── Uncertain challenge recovery ──────────────────────────────────────────
   const [challengeRecovery, setChallengeRecovery] =
@@ -444,6 +448,8 @@ export function useVsDetail({
       setActivity([]);
       setActivityLoading(false);
       setActivityError(null);
+      setActivityStale(false);
+      hasActivityRef.current = false;
       setIntentReview(null);
       viewerConfirmedInitializedRef.current = false;
       prevViewerConfirmedRef.current = false;
@@ -586,6 +592,8 @@ export function useVsDetail({
   const fetchActivity = useCallback(async (): Promise<void> => {
     if (!isValidVsId(vsId) || isSampleVS) {
       setActivity([]);
+      setActivityStale(false);
+      hasActivityRef.current = false;
       return;
     }
     setActivityLoading(true);
@@ -598,11 +606,16 @@ export function useVsDetail({
         throw new Error(`activity fetch failed: ${res.status}`);
       }
       const body = (await res.json()) as { rows?: ActivityRow[] };
-      setActivity(Array.isArray(body.rows) ? body.rows : []);
+      const rows = Array.isArray(body.rows) ? body.rows : [];
+      setActivity(rows);
+      setActivityStale(false);
+      hasActivityRef.current = rows.length > 0;
       consecutiveFailuresRef.current = 0;
     } catch (err) {
       setActivityError(err instanceof Error ? err.message : "activity fetch failed");
-      setActivity([]);
+      if (hasActivityRef.current) {
+        setActivityStale(true);
+      }
     } finally {
       setActivityLoading(false);
     }
@@ -959,6 +972,7 @@ export function useVsDetail({
     activity,
     activityLoading,
     activityError,
+    activityStale,
     authorizationClearedFor,
     challengeRecovery,
     challengeRecoveryChecking,

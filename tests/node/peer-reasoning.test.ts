@@ -514,11 +514,14 @@ describe("peer reasoning cache binding and invalidation", () => {
     },
   ];
 
-  it("constructs cache keys with and without statement digest", () => {
-    assert.equal(peerReasoningCacheKey(101, "optimist"), "101:optimist");
+  it("constructs cache keys bound to statement digest", () => {
     assert.equal(
       peerReasoningCacheKey(101, "optimist", "abcdef123456"),
       "101:optimist:abcdef123456",
+    );
+    assert.equal(
+      peerReasoningCacheKey(1, "pessimist", "d".repeat(64)),
+      `1:pessimist:${"d".repeat(64)}`,
     );
   });
 
@@ -629,6 +632,40 @@ describe("peer reasoning cache binding and invalidation", () => {
     assert.equal(getCachedPeerReasoning(10, "pessimist", "d10"), null);
     // Unrelated claim 20 remains
     assert.ok(getCachedPeerReasoning(20, "optimist", "d20"));
+  });
+
+  it("changed statement digest misses the cache (no legacy digest-less fallback)", () => {
+    // Populate cache under the original digest.
+    const digestOriginal = claimStatementDigest({
+      question: "Will the bridge upgrade ship by Q1?",
+      creatorPosition: "YES",
+      counterPosition: "NO",
+      resolutionUrl: "https://example.com/bridge",
+      settlementRule: "Official release notes",
+    });
+    setCachedPeerReasoning(55, "optimist", sampleReads, digestOriginal);
+
+    // Exact digest still hits.
+    assert.ok(getCachedPeerReasoning(55, "optimist", digestOriginal));
+
+    // After the claim's question wording changes, the digest changes.
+    const digestChanged = claimStatementDigest({
+      question: "Will the bridge upgrade ship by Q2?", // wording changed
+      creatorPosition: "YES",
+      counterPosition: "NO",
+      resolutionUrl: "https://example.com/bridge",
+      settlementRule: "Official release notes",
+    });
+    assert.notEqual(digestOriginal, digestChanged, "digests must differ for the test to be meaningful");
+
+    // Changed digest must miss — no stale reads should be served.
+    assert.equal(getCachedPeerReasoning(55, "optimist", digestChanged), null);
+
+    // A fabricated digest-shaped key that was never written must also miss —
+    // the cache only ever writes digest-bound entries, so there is no legacy
+    // digest-less record to fall back to.
+    const neverWrittenDigest = "0".repeat(64);
+    assert.equal(getCachedPeerReasoning(55, "optimist", neverWrittenDigest), null);
   });
 });
 

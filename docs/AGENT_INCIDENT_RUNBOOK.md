@@ -4,6 +4,19 @@ Every switch, where it is enforced and how it rolls back: [`INCIDENT_KILL_SWITCH
 Every switch, where it is enforced and how it rolls back: [`INCIDENT_KILL_SWITCHES.md`](INCIDENT_KILL_SWITCHES.md). Switches take only the value `1`.
 For common contributor errors, runtime fixes, and Soroban contract error code mappings, see [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md).
 
+## Nonce store fail-closed monitoring
+
+When a configured nonce database insert fails, signed agent requests fail closed with retryable HTTP `503` (`upstream_unavailable`, `retryAfterSeconds: 30`). The server logs `[nonce-store] DB consume failed; refusing request:`.
+
+Operators should monitor:
+
+- the rate of `503 upstream_unavailable` responses on `/api/agents/v1/*`; alert on any sustained non-zero rate;
+- the rate of `401 nonce_reused` separately, because that is a replay rejection, not a store outage;
+- database health and connection errors for `agent_api_nonces`, including `[nonce-store] prune failed:` logs;
+- client retry behavior: clients should honor the `Retry-After: 30` header and retry with the same envelope after the database recovers.
+
+A failed insert does not consume the nonce or prime the in-process cache. The same signed envelope can safely be retried once the store recovers. Do not disable `MIMIR_FEATURE_NONCE_PERSISTENCE` during an outage; that weakens replay protection to one process and loses protection on restart.
+
 ## Oracle backlog health report
 
 To inspect the oracle settlement backlog without signing or submitting anything, use the backlog health report. It summarizes, for each unresolved claim:
