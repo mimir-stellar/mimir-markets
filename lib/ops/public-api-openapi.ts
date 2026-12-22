@@ -1145,9 +1145,8 @@ export function buildPublicApiSchemas(): Record<string, Record<string, unknown>>
         count: { type: "integer", minimum: 0 },
         cache: VSCacheFreshness,
         nextCursor: {
-          type: ["integer", "null"],
-          minimum: 1,
-          description: "Cursor ID for the next page, or null when no further pages exist.",
+          type: ["string", "null"],
+          description: "Opaque filter- and sort-bound cursor for the next page, or null when no further pages exist.",
         },
       },
     },
@@ -1854,7 +1853,7 @@ export function buildPublicOpenApiDocument(): YamlValue {
         operationId: PUBLIC_ENDPOINT_METADATA["/api/vs"].operationId,
         summary: PUBLIC_ENDPOINT_METADATA["/api/vs"].summary,
         description: [
-          "Returns public claims ordered by descending claim ID (`id_desc`), along with read-index freshness metadata (`cache`) and an optional `nextCursor` for pagination.",
+          "Returns public claims sorted by newest, updated, or expiring, along with read-index freshness metadata (`cache`) and an opaque `nextCursor` for pagination.",
           "",
           "Private claims are excluded from the public feed. Passing `refresh=1` triggers an index reconciliation before reading.",
         ].join("\n"),
@@ -1873,8 +1872,15 @@ export function buildPublicOpenApiDocument(): YamlValue {
             name: "cursor",
             in: "query",
             required: false,
-            description: "Positive integer claim ID cursor (`id < cursor`). Repeating `cursor` with conflicting values is rejected with 400 `invalid_request` and a field-level error on `cursor`.",
-            schema: { type: "integer", minimum: 1 },
+            description: "Pass the opaque nextCursor from the previous page with the same filters and sort. Legacy positive integer claim IDs are accepted only for newest. Invalid or mismatched cursors return 400. Restart pagination if using a pre-upgrade cursor for updated or expiring.",
+            schema: { type: "string" },
+          },
+          {
+            name: "sort",
+            in: "query",
+            required: false,
+            description: "Sort by descending claim ID, descending update time, or ascending deadline. Equal sort keys use descending claim ID.",
+            schema: { type: "string", enum: ["newest", "updated", "expiring"], default: "newest" },
           },
           {
             name: "categories",

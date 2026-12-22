@@ -291,7 +291,7 @@ export type TransactionLifecycleState =
 export interface VSFeedSnapshot {
   items: VSData[];
   cache: VSCacheFreshness | null;
-  nextCursor?: number | null;
+  nextCursor?: number | string | null;
 }
 
 export interface VSDetailSnapshot {
@@ -2063,7 +2063,7 @@ export async function getUserClaimSummaries(
 
 /** @deprecated use getAllVSFast */
 export async function getAllVSSnapshot(
-  opts?: { forceRefresh?: boolean; cursor?: number; limit?: number }
+  opts?: { forceRefresh?: boolean; cursor?: number | string; limit?: number }
 ): Promise<VSFeedSnapshot> {
   // In the browser this MUST go through /api/vs (the indexed cache): simulating
   // two invocations per claim against the public Soroban RPC trips its
@@ -2080,7 +2080,10 @@ export async function getAllVSSnapshot(
     const data = await res.json();
     return { items: data.items ?? [], cache: data.cache ?? null, nextCursor: data.nextCursor ?? null };
   }
-  return getAllVSDirect(opts);
+  if (typeof opts?.cursor === "string") {
+    throw new Error("Opaque feed cursors must be used with the indexed API");
+  }
+  return getAllVSDirect({ cursor: opts?.cursor, limit: opts?.limit });
 }
 
 /** @deprecated use getUserVSFast */

@@ -1291,7 +1291,7 @@ paths:
     get:
       operationId: listVsFeed
       summary: List public VS claims from the read index with cursor pagination.
-      description: "Returns public claims ordered by descending claim ID (`id_desc`), along with read-index freshness metadata (`cache`) and an optional `nextCursor` for pagination.\n\nPrivate claims are excluded from the public feed. Passing `refresh=1` triggers an index reconciliation before reading."
+      description: "Returns public claims sorted by newest, updated, or expiring, along with read-index freshness metadata (`cache`) and an opaque `nextCursor` for pagination.\n\nPrivate claims are excluded from the public feed. Passing `refresh=1` triggers an index reconciliation before reading."
       x-mimir-cache-control: "s-maxage=15, stale-while-revalidate=60"
       x-mimir-access-tier: public_read
       x-mimir-rate-limit-route: "/api/vs"
@@ -1307,10 +1307,20 @@ paths:
         - name: cursor
           in: query
           required: false
-          description: "Positive integer claim ID cursor (`id < cursor`). Repeating `cursor` with conflicting values is rejected with 400 `invalid_request` and a field-level error on `cursor`."
+          description: "Pass the opaque nextCursor from the previous page with the same filters and sort. Legacy positive integer claim IDs are accepted only for newest. Invalid or mismatched cursors return 400. Restart pagination if using a pre-upgrade cursor for updated or expiring."
           schema:
-            type: integer
-            minimum: 1
+            type: string
+        - name: sort
+          in: query
+          required: false
+          description: Sort by descending claim ID, descending update time, or ascending deadline. Equal sort keys use descending claim ID.
+          schema:
+            type: string
+            enum:
+              - newest
+              - updated
+              - expiring
+            default: newest
         - name: categories
           in: query
           required: false
@@ -1648,10 +1658,9 @@ paths:
                             description: Active schema/projection generation version.
                   nextCursor:
                     type:
-                      - integer
+                      - string
                       - "null"
-                    minimum: 1
-                    description: "Cursor ID for the next page, or null when no further pages exist."
+                    description: "Opaque filter- and sort-bound cursor for the next page, or null when no further pages exist."
               examples:
                 vsFeedPage:
                   summary: Paginated public VS claims with read-index freshness metadata.
@@ -6787,10 +6796,9 @@ components:
                   description: Active schema/projection generation version.
         nextCursor:
           type:
-            - integer
+            - string
             - "null"
-          minimum: 1
-          description: "Cursor ID for the next page, or null when no further pages exist."
+          description: "Opaque filter- and sort-bound cursor for the next page, or null when no further pages exist."
     VSDetailResponse:
       type: object
       description: "Response payload for `GET /api/vs/{id}`."
