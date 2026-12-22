@@ -30,6 +30,7 @@
  */
 
 import { ROUNDING_POLICY_VERSION, requireRoundingPolicyVersion } from "./rounding-policy";
+import { isAccountAddress, isContractAddress } from "./stellar";
 
 export const BPS_DIVISOR = 10_000n;
 
@@ -49,22 +50,18 @@ function normalizeAddress(address: string): string {
 }
 
 /**
- * "No recipient" sentinel.
- *
- * On EVM this was the zero address, which is truthy and had to be special-cased
- * or a fee would be computed payable to nobody and burned. Soroban has no zero
- * address — an unattributed market stores `Option::None`, which arrives as
- * `null`/`undefined` — so the check is a plain absence test. `ZERO_ADDRESS` from
- * lib/constants is still recognised because the off-chain caches and the UI keep
- * using it as their own "nobody" placeholder.
+ * A fee recipient must be a real, canonical Stellar StrKey. Soroban accepts
+ * account (G…) and contract (C…) addresses; EVM hex sentinels, malformed values,
+ * and lowercase variants are not payable recipients.
  */
-const NO_RECIPIENT_SENTINELS = new Set([
-  "",
-  "0x0000000000000000000000000000000000000000",
-]);
+function isStellarFeeRecipient(recipient: string | null | undefined): recipient is string {
+  const value = recipient?.trim();
+  if (!value) return false;
+  return isAccountAddress(value) || isContractAddress(value);
+}
 
 function hasRecipient(recipient: string | null | undefined): recipient is string {
-  return Boolean(recipient) && !NO_RECIPIENT_SENTINELS.has(recipient!.trim().toLowerCase());
+  return isStellarFeeRecipient(recipient);
 }
 
 /** Nothing may ever take more than this in total. Enforced, not advisory. */
@@ -107,12 +104,19 @@ export function validateFeePolicy(policy: FeePolicy): PolicyValidation {
   if (platform + owner > MAX_TOTAL_FEE_BPS) {
     errors.push(`total fee ${platform + owner} bps exceeds the ${MAX_TOTAL_FEE_BPS} bps cap`);
   }
-  if (platform > 0n && !policy.platformRecipient) {
+  const platformRecipient = policy.platformRecipient?.trim();
+  if (platform > 0n && !platformRecipient) {
     errors.push("a platform fee needs a recipient");
+  } else if (platformRecipient && !isStellarFeeRecipient(platformRecipient)) {
+    errors.push("platformRecipient must be a valid Stellar account (G…) or contract (C…) address");
   }
+
   // An owner fee with nobody to pay is a silent loss of funds to the escrow.
-  if (owner > 0n && !policy.agentOwnerRecipient) {
+  const agentOwnerRecipient = policy.agentOwnerRecipient?.trim();
+  if (owner > 0n && !agentOwnerRecipient) {
     errors.push("an agent owner fee needs an attributed recipient");
+  } else if (agentOwnerRecipient && !isStellarFeeRecipient(agentOwnerRecipient)) {
+    errors.push("agentOwnerRecipient must be a valid Stellar account (G…) or contract (C…) address");
   }
   return { ok: errors.length === 0, errors };
 }
@@ -467,9 +471,8 @@ export function splitAttributedFees(args: {
     recipient: string | null | undefined,
     name: AttributedFeeSplit["waived"][number],
   ): bigint => {
-    // No recipient means no leg — a market with no agent attribution charges no
-    // agent fee, rather than sending it somewhere arbitrary. See
-    // `hasRecipient` for why an EVM-era zero address still counts as "none".
+    // An absent or invalid recipient has no payable fee leg. Only a valid
+    // Stellar account or contract StrKey can receive an accrual.
     if (!hasRecipient(recipient)) return 0n;
     if (same(recipient)) {
       waived.push(name);

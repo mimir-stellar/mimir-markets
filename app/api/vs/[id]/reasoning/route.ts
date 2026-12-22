@@ -12,7 +12,9 @@
  * Responses are capped and cursor-paginated: the default page is 50 events
  * (max 200), newest first. Pass `limit` to adjust the page size and the
  * opaque `nextCursor` from the previous response as `before` to walk
- * backwards through older events.
+ * backwards through older events. A `before` cursor that is malformed, carries
+ * a negative or non-integer `createdAt`, or an event id longer than
+ * `MAX_REASONING_CURSOR_EVENT_ID_LENGTH` (256) is rejected with 400.
  */
 
 import { NextResponse, type NextRequest } from "next/server";

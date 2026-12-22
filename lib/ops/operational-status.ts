@@ -448,6 +448,7 @@ export function evaluateOperationalStatusReport(
           workerTraceIds: {},
           workerDetails: {},
           agentBalancesUsdc: {},
+          agentBalanceAgesSec: {},
         },
       };
 

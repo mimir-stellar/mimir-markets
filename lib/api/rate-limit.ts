@@ -112,6 +112,15 @@ export const LLM_PUBLIC_RULES: LimitRule[] = [
   { dimension: "route", limit: 10, windowMs: 60_000 },
 ];
 
+/**
+ * Stricter rules for public read requests that bypass the read-index cache
+ * (e.g. `?refresh=1`) and trigger live contract hydration.
+ */
+export const FORCE_REFRESH_PUBLIC_RULES: LimitRule[] = [
+  { dimension: "ip", limit: 10, windowMs: 60_000 },
+  { dimension: "route", limit: 30, windowMs: 60_000 },
+];
+
 function keyFor(rule: LimitRule, keys: RateLimitKeys): string | null {
   const value =
     rule.dimension === "ip"

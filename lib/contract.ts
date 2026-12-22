@@ -291,7 +291,7 @@ export type TransactionLifecycleState =
 export interface VSFeedSnapshot {
   items: VSData[];
   cache: VSCacheFreshness | null;
-  nextCursor?: number | null;
+  nextCursor?: number | string | null;
 }
 
 export interface VSDetailSnapshot {
@@ -853,17 +853,17 @@ export async function getUserStats(
 export async function getPlatformStats(): Promise<{
   total_claims: number;
   total_resolved: number;
-  total_pool: number;
-  fees_accrued: number;
-  fees_claimed: number;
+  total_pool: bigint;
+  fees_accrued: bigint;
+  fees_claimed: bigint;
 }> {
   if (!isMarketConfigured()) {
     return {
       total_claims: 0,
       total_resolved: 0,
-      total_pool: 0,
-      fees_accrued: 0,
-      fees_claimed: 0,
+      total_pool: 0n,
+      fees_accrued: 0n,
+      fees_claimed: 0n,
     };
   }
   const tx = await marketReader().get_platform_stats();
@@ -874,9 +874,9 @@ export async function getPlatformStats(): Promise<{
   return {
     total_claims: Number(stats.total_claims),
     total_resolved: Number(stats.resolved),
-    total_pool: unitsToUsdc(stats.balance),
-    fees_accrued: unitsToUsdc(stats.fees_accrued),
-    fees_claimed: unitsToUsdc(stats.fees_claimed),
+    total_pool: stats.balance,
+    fees_accrued: stats.fees_accrued,
+    fees_claimed: stats.fees_claimed,
   };
 }
 
@@ -1017,18 +1017,18 @@ export async function cancelFeePolicy(
   return write;
 }
 
-/** Parked funds owed to `address` because a payout push failed. Display USDC. */
-export async function getWithdrawable(address: string): Promise<number> {
-  if (!isMarketConfigured()) return 0;
+/** Parked funds owed to `address` because a payout push failed, in atomic USDC. */
+export async function getWithdrawable(address: string): Promise<bigint> {
+  if (!isMarketConfigured()) return 0n;
   const tx = await marketReader().get_withdrawable({ who: address });
-  return unitsToUsdc(tx.result ?? 0n);
+  return unwrap<bigint>("get_withdrawable", tx.result) ?? 0n;
 }
 
-/** Accrued, unclaimed fees owed to `address`. Display USDC. */
-export async function getAccruedFees(address: string): Promise<number> {
-  if (!isMarketConfigured()) return 0;
+/** Accrued, unclaimed fees owed to `address`, in atomic USDC. */
+export async function getAccruedFees(address: string): Promise<bigint> {
+  if (!isMarketConfigured()) return 0n;
   const tx = await marketReader().get_accrued_fees({ who: address });
-  return unitsToUsdc(tx.result ?? 0n);
+  return unwrap<bigint>("get_accrued_fees", tx.result) ?? 0n;
 }
 
 /**
@@ -1041,9 +1041,9 @@ export async function quoteChallengerPayout(
   claimId: number,
   challenger: string,
 ): Promise<{
-  gross: number;
-  fee: number;
-  net: number;
+  gross: bigint;
+  fee: bigint;
+  net: bigint;
   claimed: boolean;
 } | null> {
   if (!isMarketConfigured()) return null;
@@ -1054,9 +1054,9 @@ export async function quoteChallengerPayout(
   const quote = unwrapOrNull<MimirMarket.PayoutQuote>(tx.result);
   if (!quote) return null;
   return {
-    gross: unitsToUsdc(quote.gross),
-    fee: unitsToUsdc(quote.fee),
-    net: unitsToUsdc(quote.net),
+    gross: quote.gross,
+    fee: quote.fee,
+    net: quote.net,
     claimed: quote.claimed,
   };
 }
@@ -1067,7 +1067,7 @@ export async function quoteChallengerPayoutVersioned(
   claimId: number,
   challenger: string,
   requiredVersion: number,
-): Promise<{ roundingPolicyVersion: number; gross: number; fee: number; net: number; claimed: boolean } | null> {
+): Promise<{ roundingPolicyVersion: number; gross: bigint; fee: bigint; net: bigint; claimed: boolean } | null> {
   requireRoundingPolicyVersion(requiredVersion);
   if (!isMarketConfigured()) return null;
   const tx = await marketReader().quote_payout_versioned({
@@ -1078,8 +1078,8 @@ export async function quoteChallengerPayoutVersioned(
   requireRoundingPolicyVersion(result.rounding_policy_version);
   return {
     roundingPolicyVersion: result.rounding_policy_version,
-    gross: unitsToUsdc(result.quote.gross), fee: unitsToUsdc(result.quote.fee),
-    net: unitsToUsdc(result.quote.net), claimed: result.quote.claimed,
+    gross: result.quote.gross, fee: result.quote.fee,
+    net: result.quote.net, claimed: result.quote.claimed,
   };
 }
 
@@ -1512,13 +1512,13 @@ export async function getSquadDeposit(
   marketId: number,
   side: number,
   who: string,
-): Promise<number> {
+): Promise<bigint> {
   const tx = await squadReader().get_deposit({
     market_id: BigInt(marketId),
     side,
     who,
   });
-  return unitsToUsdc(tx.result ?? 0n);
+  return unwrap<bigint>("get_deposit", tx.result) ?? 0n;
 }
 
 export async function hasSquadClaimed(
@@ -1538,7 +1538,7 @@ export async function previewSquadClaim(
   marketId: number,
   side: number,
   who: string,
-): Promise<{ gross: number; fee: number; net: number } | null> {
+): Promise<{ gross: bigint; fee: bigint; net: bigint } | null> {
   const tx = await squadReader().preview_claim({
     market_id: BigInt(marketId),
     side,
@@ -1547,9 +1547,9 @@ export async function previewSquadClaim(
   const preview = unwrapOrNull<MimirSquad.ClaimResult>(tx.result);
   if (!preview) return null;
   return {
-    gross: unitsToUsdc(preview.gross),
-    fee: unitsToUsdc(preview.fee),
-    net: unitsToUsdc(preview.net),
+    gross: preview.gross,
+    fee: preview.fee,
+    net: preview.net,
   };
 }
 
@@ -2063,7 +2063,7 @@ export async function getUserClaimSummaries(
 
 /** @deprecated use getAllVSFast */
 export async function getAllVSSnapshot(
-  opts?: { forceRefresh?: boolean; cursor?: number; limit?: number }
+  opts?: { forceRefresh?: boolean; cursor?: number | string; limit?: number }
 ): Promise<VSFeedSnapshot> {
   // In the browser this MUST go through /api/vs (the indexed cache): simulating
   // two invocations per claim against the public Soroban RPC trips its
@@ -2080,7 +2080,10 @@ export async function getAllVSSnapshot(
     const data = await res.json();
     return { items: data.items ?? [], cache: data.cache ?? null, nextCursor: data.nextCursor ?? null };
   }
-  return getAllVSDirect(opts);
+  if (typeof opts?.cursor === "string") {
+    throw new Error("Opaque feed cursors must be used with the indexed API");
+  }
+  return getAllVSDirect({ cursor: opts?.cursor, limit: opts?.limit });
 }
 
 /** @deprecated use getUserVSFast */

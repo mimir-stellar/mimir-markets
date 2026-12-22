@@ -243,10 +243,16 @@ export async function authorizeRequest(
   // the default in-memory store resolves immediately.
   const decision = await consume(keys, applicable, now);
   if (!decision.allowed) {
-    return refuse(
-      "rate_limited",
-      `${decision.exceeded} limit exceeded; retry in ${decision.retryAfterSeconds ?? 60}s`,
-    );
+    const retryAfterSeconds = decision.retryAfterSeconds ?? 60;
+    return {
+      allowed: false,
+      error: apiError(
+        "rate_limited",
+        `${decision.exceeded} limit exceeded; retry in ${retryAfterSeconds}s`,
+        { retryAfterSeconds },
+      ),
+      tier,
+    };
   }
 
   return { allowed: true, tier };

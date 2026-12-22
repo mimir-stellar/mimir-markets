@@ -54,3 +54,9 @@ mod test_preview_parity;
 mod test_batch_read;
 #[cfg(test)]
 mod test_entitlements;
+#[cfg(test)]
+mod test_instance_ttl;
+#[cfg(test)]
+mod test_pause;
+#[cfg(test)]
+mod test_reconciliation_fixture;
