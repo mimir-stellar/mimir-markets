@@ -27,7 +27,7 @@ mod test_decimals;
 #[cfg(test)]
 mod test_dust_isolation;
 #[cfg(test)]
-mod test_entitlements;
+mod test_entry_ttl;
 #[cfg(test)]
 mod test_fee_rounding;
 #[cfg(test)]
