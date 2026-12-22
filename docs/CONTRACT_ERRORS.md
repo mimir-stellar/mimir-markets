@@ -111,7 +111,7 @@ Client SDKs and UI applications can map these numeric error codes or their varia
 | 38 | `InsufficientUnlocked` | `mimir-squad` | withdrawal classification | The requested amount exceeds the depositor's unlocked balance. | Request at most the unlocked balance. |
 | 39 | `IncompatibleState` | `mimir-squad` | withdrawal classification | The pool state (for example resolved or cancelled) does not permit withdrawals. | Use the claim or refund path for the pool's terminal state. |
 | 40 | `UnsupportedSchemaVersion` | `mimir-squad` | `require_schema_version` | The required storage schema version is outside the supported range. | Upgrade the indexer or read with a supported schema version (see `get_schema_descriptor`). |
-| 41 | `PageTooLarge` | `mimir-squad` | `get_entitlements_page` | `limit` exceeded `MAX_ENTITLEMENT_PAGE` (50). Refused before any entitlement is read. | Request at most 50 entitlements per page and follow the returned cursor. |
+| 41 | `PageTooLarge` | `mimir-squad` | `get_entitlements_page` | `limit` exceeded `MAX_ENTITLEMENT_PAGE` (40). Refused before any entitlement is read. | Request at most 40 entitlements per page and follow the returned cursor. |
 | 42 | `Paused` | `mimir-squad` | `create_market`, `deposit` | The oracle paused new markets and deposits with `set_paused(true)`. Withdrawals and claims stay open; each change of the flag emits `PauseChanged`. | Wait until the oracle calls `set_paused(false)` (read `is_paused`); withdraw or claim existing positions meanwhile. |
 
 Upstream reserves error **48** (`StaleClaimRevision`) for expected claim revision
