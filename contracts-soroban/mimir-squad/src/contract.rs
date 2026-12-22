@@ -241,6 +241,17 @@ impl MimirSquad {
         pool::execute_oracle(&env)
     }
 
+    /// Pause or unpause new market creation and deposits; the current oracle
+    /// must authorize. Withdrawals and claims remain open while paused.
+    pub fn set_paused(env: Env, paused: bool) -> Result<(), Error> {
+        pool::set_paused(&env, paused)
+    }
+
+    /// Whether new market creation and deposits are currently paused.
+    pub fn is_paused(env: Env) -> bool {
+        storage::is_paused(&env)
+    }
+
     pub fn get_pending_oracle(env: Env) -> Option<PendingOracle> {
         storage::pending_oracle(&env)
     }

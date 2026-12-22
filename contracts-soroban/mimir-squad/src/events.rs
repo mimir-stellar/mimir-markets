@@ -230,3 +230,11 @@ pub struct SettlementManifestCommitted {
     pub pool_b: i128,
     pub digest: BytesN<32>,
 }
+
+/// Emitted when the squad pause flag changes.
+/// Withdrawals and claims remain unaffected while paused.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PauseChanged {
+    pub paused: bool,
+}

@@ -13,6 +13,7 @@ pub enum DataKey {
     FeeRecipient,
     PendingOracle,
     PendingFeeRecipient,
+    Paused,
     MarketCount,
     AccruedFees,
     Market(u64),
@@ -119,6 +120,17 @@ pub fn set_pending_fee_recipient(env: &Env, pending: &PendingFeeRecipient) {
 
 pub fn clear_pending_fee_recipient(env: &Env) {
     env.storage().instance().remove(&DataKey::PendingFeeRecipient);
+}
+
+pub fn is_paused(env: &Env) -> bool {
+    env.storage()
+        .instance()
+        .get(&DataKey::Paused)
+        .unwrap_or(false)
+}
+
+pub fn set_paused(env: &Env, paused: bool) {
+    env.storage().instance().set(&DataKey::Paused, &paused);
 }
 
 // ── Counters ─────────────────────────────────────────────────────────────────

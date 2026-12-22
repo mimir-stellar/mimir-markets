@@ -164,6 +164,9 @@ pub fn create_market(
 ) -> Result<u64, Error> {
     captain.require_auth();
     storage::extend_instance_ttl(env);
+    if storage::is_paused(env) {
+        return Err(Error::Paused);
+    }
 
     if question.is_empty() {
         return Err(Error::EmptyQuestion);
@@ -221,6 +224,9 @@ pub fn deposit(
 ) -> Result<(), Error> {
     participant.require_auth();
     storage::extend_instance_ttl(env);
+    if storage::is_paused(env) {
+        return Err(Error::Paused);
+    }
 
     let mut market = storage::get_market(env, market_id)?;
     if market.resolved || env.ledger().timestamp() >= market.deadline {
@@ -1085,5 +1091,22 @@ pub fn execute_oracle(env: &Env) -> Result<(), Error> {
         previous,
     }
     .publish(env);
+    Ok(())
+}
+
+/// Toggle the squad pause flag. The current oracle must authorize.
+///
+/// Pausing halts new markets (`create_market`) and new deposits (`deposit`),
+/// while leaving withdrawals (`withdraw_before_deadline`) and claims (`claim`,
+/// `claim_parked_payout`) unaffected so committed funds are never stranded.
+/// Publishes [`events::PauseChanged`] only when the flag actually changes.
+pub fn set_paused(env: &Env, paused: bool) -> Result<(), Error> {
+    storage::oracle(env)?.require_auth();
+    storage::extend_instance_ttl(env);
+    if storage::is_paused(env) == paused {
+        return Ok(());
+    }
+    storage::set_paused(env, paused);
+    events::PauseChanged { paused }.publish(env);
     Ok(())
 }
