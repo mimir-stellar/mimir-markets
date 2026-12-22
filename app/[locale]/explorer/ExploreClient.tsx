@@ -144,7 +144,7 @@ export default function ExploreClient() {
   const [allVS, setAllVS] = useState<VSData[]>([]);
   const [opportunities, setOpportunities] = useState<ChallengeOpportunity[]>([]);
   const [vsFreshness, setVsFreshness] = useState<VSCacheFreshness | null>(null);
-  const [nextCursor, setNextCursor] = useState<number | null>(null);
+  const [nextCursor, setNextCursor] = useState<number | string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [opportunitiesLoading, setOpportunitiesLoading] = useState(false);

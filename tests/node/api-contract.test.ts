@@ -99,6 +99,7 @@ test("transient conditions are retryable", () => {
     "internal_error",
     "agent_paused",
     "request_expired",
+    "clock_skew",
   ] as ApiErrorCode[]) {
     assert.equal(isRetryable(code), true, `${code} should be retryable`);
   }
@@ -325,10 +326,24 @@ test("an expired request is rejected but marked retryable", () => {
   assert.equal(isRetryable("request_expired"), true);
 });
 
-test("a timestamp beyond the clock-skew tolerance is rejected", () => {
-  assert.equal(verify({ now: NOW - CLOCK_SKEW_MS - 1 }).reason, "request_expired");
-  // Inside the tolerance is fine — client clocks drift.
-  assert.equal(verify({ now: NOW - CLOCK_SKEW_MS + 1_000 }).ok, true);
+test("a timestamp beyond the clock-skew tolerance is rejected as clock_skew", () => {
+  const result = verify({ now: NOW - CLOCK_SKEW_MS - 1 });
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "clock_skew");
+  // A fresh request with a corrected timestamp can work.
+  assert.equal(isRetryable("clock_skew"), true);
+});
+
+test("clock-skew boundary: exactly at tolerance is accepted; 1ms beyond is rejected", () => {
+  // envelope.timestamp - now == CLOCK_SKEW_MS is within tolerance.
+  assert.equal(verify({ now: NOW - CLOCK_SKEW_MS }).ok, true);
+  assert.equal(verify({ now: NOW - CLOCK_SKEW_MS - 1 }).reason, "clock_skew");
+});
+
+test("expiry boundary: exactly at TTL is accepted; 1ms beyond is rejected as request_expired", () => {
+  // now - envelope.timestamp == REQUEST_TTL_MS is within TTL.
+  assert.equal(verify({ now: NOW + REQUEST_TTL_MS }).ok, true);
+  assert.equal(verify({ now: NOW + REQUEST_TTL_MS + 1 }).reason, "request_expired");
 });
 
 test("a replayed nonce is rejected", () => {

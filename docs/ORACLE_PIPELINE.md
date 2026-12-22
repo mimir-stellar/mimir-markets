@@ -190,6 +190,7 @@ Before any computation or network requests, `settle(claim)` runs lightweight san
   - General URLs: `tryDirectFetch` attempts direct HTTP GET (following max 5 redirects with manual hop validation).
   - HTTP 402 Payment Required: If a source requires payment and `paidFetch` is provided, `fetchViaHttp402` pays with a budgeted USDC transfer (`fetcher: "bot-paid"`).
   - Cloudflare / Scraped Fallback: If blocked by bot protection or if content is under 200 characters, falls back to Jina Reader (`https://r.jina.ai/URL`) (`fetcher: "jina"`).
+- **Response Size Cap:** every body read on the direct, x402-paid and Jina paths is streamed and capped at `MAX_RESPONSE_BYTES` (512 KiB, the same constant the research gateway uses). Real bytes are counted, so a missing or false `Content-Length` cannot bypass it. Past the cap the download is cancelled and `EvidenceFetchError` with `kind: "too_large"` is thrown; it is not retried through Jina. This is separate from `maxChars` (text kept for the LLM) and the 64 KiB evidence-commitment limit.
 - **Outage Protection:** If evidence retrieval fails, `evidence.failure` is set. The oracle defers the claim to the next poll. **A fetch failure is never converted into an on-chain refund.**
 - **Bounded Evidence Retry Budget:** Evidence acquisition retries are tracked per claim in `agents/oracle/retry-budget.ts` and are strictly separated from transaction reconciliation retries (see [Stage 9](#9-on-chain-submission--bounded-retry)). Each failed evidence acquisition consumes one unit of the claim's budget, bounded by `ORACLE_EVIDENCE_MAX_ATTEMPTS` (default `3`). Once the budget is exhausted, the claim is skipped for the remainder of the worker cycle and re-eligible on the next poll; the budget is not shared across claims, so one failing claim cannot starve others.
 
@@ -314,6 +315,7 @@ The oracle worker emits a decision evidence manifest alongside each settlement d
 |---|---|---|---|
 | Operator pause active | `paused` | Defer without fetching evidence, querying LLM, or signing | None |
 | Evidence URL unreachable / 5xx / timeout | `dependency-failure` | Defer claim to next poll cycle | None |
+| Evidence response > 512 KiB | `dependency-failure` | Fetch aborted at the cap, no Jina fallback; defer claim to next poll cycle | None |
 | Cloudflare bot interstitial | — | Fall back to Jina Reader markdown extraction | None |
 | Sports event in progress (< grace window) | — | Defer claim to subsequent poll cycle | None |
 | Evidence retry budget exhausted for claim | `budget-exhausted` | Skip claim for remainder of worker cycle; re-eligible next poll | None |
@@ -359,6 +361,7 @@ Every environment variable read directly or indirectly by `agents/oracle/index.t
 | `GROQ_API_KEYS` | *(optional)* | Comma-separated Groq API keys for rotation. |
 | `OPENROUTER_API_KEY` | *(optional)* | OpenRouter API key used as fallback LLM provider. |
 | `ORACLE_POLL_INTERVAL_MS` | `60000` | Worker poll cadence in milliseconds (default 60 seconds). |
+| `ORACLE_STATE_DIR` | *(unset)* | Directory for the persisted claim-evaluation dedupe store; when unset the store is kept in memory only. |
 | `ORACLE_LLM_THROTTLE_MS` | `8000` | Minimum milliseconds between consecutive LLM calls to respect free-tier RPM limits. |
 | `ORACLE_SETTLEMENT_DELAY_MS` | `900000` | Cooldown in milliseconds between successive claim settlements in the same poll (default 15 minutes). |
 | `AUTO_CHALLENGE` | `0` | Enable oracle auto-challenger role (`1` to enable, default off). |

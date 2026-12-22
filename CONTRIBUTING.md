@@ -22,7 +22,7 @@ The first command installs the JavaScript/TypeScript dependencies; the second wa
 
 ## Running a single node test
 
-The full suite is driven by `scripts/run-node-tests.mjs`, but you don't need it while iterating. To run one test file directly:
+The full suite is driven by `scripts/run-node-tests.mjs`, which executes tests under `tests/node/` and fails if any orphaned `*.test.ts(x)` files exist outside `tests/node/`. You don't need the full runner while iterating—to run one test file directly:
 
 ```bash
 node --import tsx --test tests/node/<file>.test.ts
@@ -39,6 +39,14 @@ To run a single named test within a file, pass Node's test name pattern flag:
 ```bash
 node --import tsx --test --test-name-pattern="<pattern>" tests/node/<file>.test.ts
 ```
+
+## Docs diagram IDs
+
+Inline SVG IDs share the page's document scope. Give each docs diagram marker a
+distinct ID and update its `markerEnd` references together. Run
+`node --import tsx --test tests/node/docs-contents.test.ts` after editing docs
+diagrams; this checks every literal ID for duplicates and verifies marker
+references resolve within their own SVG.
 
 ## Running a single contract test
 
@@ -87,6 +95,8 @@ npm run check:schema-snapshot # Postgres schema snapshot gate (-- --write to upd
 npm run verify:migration-rehearsal # Migration up/down rehearsal from a synthetic read-index snapshot
 npm run check:locales:strict # Locale completeness check (non-strict: npm run check:locales)
 npm run check:driver-parity  # CI path-scope parity check
+npm run check:contract-modules # Contract test module declaration & local module::fn( check
+npm run check:imports        # Unresolved ./ and @/ imports (see docs/CI_IMPORT_RESOLUTION.md)
 npm run check:openapi        # Agent OpenAPI contract check (-- --write to regenerate)
 npm run verify:cache-backup -- tests/fixtures/cache-backup/valid.json
 npm run verify:release-readiness # Release checklist (-- --manifest <file> for revision-bound evidence)
@@ -97,6 +107,12 @@ npm run test:coverage        # Money-moving module coverage thresholds via c8
 npm run smoke:browser        # Secret-free Playwright browser smoke
 npm run test:contracts       # Soroban Rust contract test suite
 ```
+
+`npm run check:imports` runs before `typecheck` in CI: a `./` or `@/` import
+with no target file fails there first, with the file and line. Pre-existing
+unresolved imports are recorded in `scripts/ci/import-resolution-baseline.json`;
+see [docs/CI_IMPORT_RESOLUTION.md](docs/CI_IMPORT_RESOLUTION.md) before adding
+an entry.
 
 Single-command scripts forward trailing arguments via `npm run <script> -- <args...>` (for example `npm run check:openapi -- --write`, `npm run verify:cache-backup -- tests/fixtures/cache-backup/valid.json`, or `npm run test:node -- --no-cache`).
 

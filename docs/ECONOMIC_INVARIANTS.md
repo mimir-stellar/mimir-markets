@@ -29,7 +29,10 @@ Source: `contracts-soroban/mimir-market/src/fees.rs`, mirrored off-chain in
   winner never receives less than their principal. Integer division truncates,
   which rounds fees down in the participant's favour.
 - A fee with no recipient is not charged, so a malformed snapshot cannot mint an
-  unclaimable balance.
+  unclaimable balance. A configured recipient must be a valid Stellar account
+  (`G…`) or contract (`C…`) StrKey; empty/null means no recipient when the
+  corresponding fee is zero, while malformed, lowercase and EVM zero-address
+  values are rejected.
 - Claim creation snapshots platform/agent-owner bps and both recipients onto the
   claim (`FeeSnapshot`); a later policy change cannot rewrite the economics of an
   open market. Tested both ways: `a_later_policy_change_cannot_reach_an_existing_claim`
@@ -51,7 +54,11 @@ Source: `contracts-soroban/mimir-market/src/fees.rs`, mirrored off-chain in
   without iterating over individual claims.
 - Recipient classes are categorized into `FeeRecipientClass::Platform` (1) and
   `FeeRecipientClass::AgentOwner` (2). Each class tracks `accrued`, `claimed`, and
-  outstanding `collectible` liabilities independently.
+  outstanding `collectible` liabilities independently. If `claimed` ever exceeds
+  `accrued` (or either counter is negative), `get_fee_liability_summary()`,
+  `get_fee_liabilities()`, `get_fee_liability_by_class()`, and `fee_balance()`
+  fail closed with `Error::FeeLedgerInconsistent` instead of clamping to zero or
+  returning a negative outstanding balance.
 - Collectible fees (`accrued - claimed`) are strictly segregated from user
   principal held in custody:
   `user_principal = total_escrow_balance.saturating_sub(total_collectible_fees)`.

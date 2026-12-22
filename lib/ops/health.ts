@@ -84,6 +84,19 @@ export interface TraderCycleSummary {
   missingKeySkips: number;
 }
 
+/**
+ * Summary of a council cycle, reported through the heartbeat so `/api/health`
+ * surfaces persona evaluation timeouts and failures.
+ */
+export interface CouncilCycleSummary {
+  evaluations: number;
+  stakes: number;
+  timeouts: number;
+  failures: number;
+  /** Persona slugs that hit the per-persona evaluation deadline in this cycle. */
+  timedOutPersonas?: string[];
+}
+
 export interface FailureWindow {
   attempts: number;
   failures: number;
@@ -111,11 +124,18 @@ export interface HealthSnapshot {
   sources: FailureWindow;
   /**
    * Decimal USDC balances for the worker agents, keyed by the worker role
-   * (e.g., "oracle"). `null` means the agent has no account or trustline.
+   * (e.g., "oracle"). `null` means the agent has no account or trustline, or
+   * the cached balance exceeded its maximum staleness bound.
    * Optional: collectors that do not read balances (the public status
    * surface, fault-injection profiles) omit it and raise no balance alarms.
    */
   agentBalancesUsdc?: Record<string, number | null>;
+  /**
+   * Age in seconds of each reported agent balance reading, keyed by worker role.
+   * `null` when no reading has been fetched (e.g., unconfigured or never succeeded).
+   * Optional for backwards compatibility with callers that omit balance readings.
+   */
+  agentBalanceAgesSec?: Record<string, number | null>;
 }
 
 export interface Thresholds {
@@ -221,6 +241,32 @@ export function traderCycleDetail(summary: TraderCycleSummary): string {
   return `personas=${summary.personasRun} stakes=${summary.stakes} skips=${summary.skips} failures=${summary.failures}`;
 }
 
+/** Type guard for a council cycle summary returned by `poll()`. */
+export function isCouncilCycleSummary(value: unknown): value is CouncilCycleSummary {
+  if (!value || typeof value !== "object") return false;
+  const r = value as Partial<Record<keyof CouncilCycleSummary, unknown>>;
+  const keys = ["evaluations", "stakes", "timeouts", "failures"] as const;
+  return keys.every((k) => typeof r[k] === "number");
+}
+
+/**
+ * Map a council cycle summary to a heartbeat error string when any persona
+ * evaluation timed out, or undefined when the cycle completed without timeouts.
+ */
+export function councilCycleError(summary: CouncilCycleSummary): string | undefined {
+  if (summary.timeouts <= 0) return undefined;
+  const personas =
+    summary.timedOutPersonas && summary.timedOutPersonas.length > 0
+      ? `: ${summary.timedOutPersonas.join(", ")}`
+      : "";
+  return `council cycle had ${summary.timeouts} persona timeout(s)${personas}`;
+}
+
+/** Human-readable detail for a council cycle, for the heartbeat payload. */
+export function councilCycleDetail(summary: CouncilCycleSummary): string {
+  return `evaluations=${summary.evaluations} stakes=${summary.stakes} timeouts=${summary.timeouts} failures=${summary.failures}`;
+}
+
 function rateAlarm(
   id: string,
   window: FailureWindow,
@@ -262,8 +308,10 @@ export interface HealthReport {
      * outside a cycle, or a worker that has never reported.
      */
     workerTraceIds: Record<string, string | null>;
-    /** Decimal USDC balance per worker agent; null where it has no trustline. */
+    /** Decimal USDC balance per worker agent; null where it has no trustline or cache expired past max age. */
     agentBalancesUsdc: Record<string, number | null>;
+    /** Age in seconds of each agent balance reading; null when no reading exists. */
+    agentBalanceAgesSec: Record<string, number | null>;
     /** Trader cycle detail per worker, when the beat carried one. */
     workerDetails: Record<string, string | null>;
   };
@@ -451,6 +499,7 @@ export function evaluateHealth(
       workerAgesSec,
       workerTraceIds,
       agentBalancesUsdc: { ...(snapshot.agentBalancesUsdc ?? {}) },
+      agentBalanceAgesSec: { ...(snapshot.agentBalanceAgesSec ?? {}) },
       workerDetails,
     },
   };
@@ -542,4 +591,116 @@ export function decodeHeartbeat(raw: string | null): HeartbeatPayload | null {
   } catch {
     return null;
   }
+}
+
+// ── Agent balance cache ───────────────────────────────────────────────────────
+
+/**
+ * Default time-to-live (30s) for cached agent USDC balance lookups behind
+ * `/api/health`, preventing unauthenticated health polls from hitting Horizon
+ * on every request.
+ */
+export const AGENT_BALANCE_CACHE_TTL_MS = 30_000;
+
+/**
+ * Maximum age bound (300s / 5m) for serving a stale cached balance when Horizon
+ * refreshes fail. Once a cached entry exceeds this bound, lookups fall back to
+ * `null` while keeping the reported balance age visible.
+ */
+export const AGENT_BALANCE_MAX_AGE_MS = 300_000;
+
+export interface CachedAgentBalance {
+  /** Cached USDC balance, or `null` if unavailable or older than `maxAgeMs`. */
+  balance: number | null;
+  /** Age in seconds of the last successful balance fetch, or `null` if never fetched. */
+  ageSec: number | null;
+}
+
+export interface AgentBalanceCacheOptions {
+  /** Freshness window before triggering a Horizon refresh. Defaults to 30s. */
+  ttlMs?: number;
+  /** Maximum staleness bound before falling back to `null`. Defaults to 300s. */
+  maxAgeMs?: number;
+}
+
+export interface AgentBalanceCache {
+  get(
+    key: string,
+    fetcher: () => Promise<number | null>,
+    nowMs?: number,
+  ): Promise<CachedAgentBalance>;
+  clear(): void;
+}
+
+interface CacheEntry {
+  balance: number | null;
+  fetchedAtMs: number;
+}
+
+/**
+ * Short-lived in-memory cache for agent USDC balance lookups.
+ *
+ * - Serves fresh entries within `ttlMs` without invoking `fetcher`.
+ * - Deduplicates concurrent in-flight refreshes for the same key.
+ * - On refresh failure, serves the last cached value up to `maxAgeMs`, and
+ *   falls back to `null` once older than `maxAgeMs`, always keeping `ageSec`
+ *   visible for observability.
+ */
+export function createAgentBalanceCache(
+  options: AgentBalanceCacheOptions = {},
+): AgentBalanceCache {
+  const ttlMs = options.ttlMs ?? AGENT_BALANCE_CACHE_TTL_MS;
+  const maxAgeMs = options.maxAgeMs ?? AGENT_BALANCE_MAX_AGE_MS;
+  const entries = new Map<string, CacheEntry>();
+  const inflight = new Map<string, Promise<CachedAgentBalance>>();
+
+  const ageSecOf = (fetchedAtMs: number, nowMs: number): number =>
+    Math.max(0, Math.round((nowMs - fetchedAtMs) / 1000));
+
+  return {
+    async get(
+      key: string,
+      fetcher: () => Promise<number | null>,
+      nowMs: number = Date.now(),
+    ): Promise<CachedAgentBalance> {
+      const existing = entries.get(key);
+      if (existing) {
+        const ageMs = nowMs - existing.fetchedAtMs;
+        if (ageMs < ttlMs && ageMs <= maxAgeMs) {
+          return { balance: existing.balance, ageSec: ageSecOf(existing.fetchedAtMs, nowMs) };
+        }
+      }
+
+      const pending = inflight.get(key);
+      if (pending) return pending;
+
+      const promise = (async (): Promise<CachedAgentBalance> => {
+        try {
+          const balance = await fetcher();
+          entries.set(key, { balance, fetchedAtMs: nowMs });
+          return { balance, ageSec: 0 };
+        } catch {
+          if (existing) {
+            const ageMs = nowMs - existing.fetchedAtMs;
+            const ageSec = ageSecOf(existing.fetchedAtMs, nowMs);
+            if (ageMs <= maxAgeMs) {
+              return { balance: existing.balance, ageSec };
+            }
+            return { balance: null, ageSec };
+          }
+          return { balance: null, ageSec: null };
+        } finally {
+          inflight.delete(key);
+        }
+      })();
+
+      inflight.set(key, promise);
+      return promise;
+    },
+
+    clear(): void {
+      entries.clear();
+      inflight.clear();
+    },
+  };
 }
