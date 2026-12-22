@@ -22,7 +22,7 @@ The first command installs the JavaScript/TypeScript dependencies; the second wa
 
 ## Running a single node test
 
-The full suite is driven by `scripts/run-node-tests.mjs`, but you don't need it while iterating. To run one test file directly:
+The full suite is driven by `scripts/run-node-tests.mjs`, which executes tests under `tests/node/` and fails if any orphaned `*.test.ts(x)` files exist outside `tests/node/`. You don't need the full runner while iterating—to run one test file directly:
 
 ```bash
 node --import tsx --test tests/node/<file>.test.ts
@@ -39,6 +39,14 @@ To run a single named test within a file, pass Node's test name pattern flag:
 ```bash
 node --import tsx --test --test-name-pattern="<pattern>" tests/node/<file>.test.ts
 ```
+
+## Docs diagram IDs
+
+Inline SVG IDs share the page's document scope. Give each docs diagram marker a
+distinct ID and update its `markerEnd` references together. Run
+`node --import tsx --test tests/node/docs-contents.test.ts` after editing docs
+diagrams; this checks every literal ID for duplicates and verifies marker
+references resolve within their own SVG.
 
 ## Running a single contract test
 
@@ -67,13 +75,6 @@ Before opening a PR, run the TypeScript typechecker:
 ```bash
 npm run typecheck
 ```
-
-## Before packaging
-
-`npm pack` runs `npm run prepack` to check tracked files and directories for
-case-only collisions in the Git index. For example, tracking both `Docs/a.md`
-and `docs/b.md` reports `Case-only tracked path collision: "Docs" / "docs"`.
-Rename the conflicting paths in Git and rerun the check.
 
 ## Verified package script contract
 
@@ -113,6 +114,13 @@ see [docs/CI_IMPORT_RESOLUTION.md](docs/CI_IMPORT_RESOLUTION.md) before adding
 an entry.
 
 Single-command scripts forward trailing arguments via `npm run <script> -- <args...>` (for example `npm run check:openapi -- --write`, `npm run verify:cache-backup -- tests/fixtures/cache-backup/valid.json`, or `npm run test:node -- --no-cache`).
+
+## Before packaging
+
+`npm pack` runs `npm run prepack` to check tracked files and directories for
+case-only collisions in the Git index. For example, tracking both `Docs/a.md`
+and `docs/b.md` reports `Case-only tracked path collision: "Docs" / "docs"`.
+Rename the conflicting paths in Git and rerun the check.
 
 ## Wave PR conventions
 

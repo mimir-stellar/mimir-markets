@@ -53,7 +53,7 @@ const DEFAULT_STAKE_USDC     = 2;
 const parsedConfig = parseCouncilConfig(process.env);
 if (!parsedConfig.ok) {
   throw new Error(
-    `Invalid council configuration:\n${parsedConfig.errors.map((e) => `  - ${e}`).join("\n")}`,
+    `Invalid council configuration:\n${parsedConfig.errors.map((e: string) => `  - ${e}`).join("\n")}`,
   );
 }
 const throttleLlm = createThrottle(parsedConfig.config.llmThrottleMs);
@@ -65,7 +65,7 @@ export const KELLY_CAP = 0.15;
 export function peerReasoningKey(
   claimId: number,
   personaSlug: string,
-  statementDigest?: string,
+  statementDigest: string,
 ): string {
   return peerReasoningCacheKey(claimId, personaSlug, statementDigest);
 }
@@ -142,7 +142,6 @@ export async function evaluatePersonaForClaim(
     const digest = claimStatementDigest(claim);
     const peerReads =
       ctx.peerReasoning?.get(peerReasoningKey(claim.id, persona.slug, digest)) ??
-      ctx.peerReasoning?.get(peerReasoningKey(claim.id, persona.slug)) ??
       [];
     verdict = await evaluateClaimAsPersona(
       persona,
