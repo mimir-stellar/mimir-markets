@@ -198,7 +198,7 @@ test("CLI exits 1 and names the specifier and location on the missing-module fix
   const result = runCli(["--tsconfig", MISSING_TSCONFIG]);
   assert.equal(result.status, 1);
   for (const specifier of ["./renamed-away", "@/lib/gone", "./empty-dir"]) {
-    assert.match(result.stderr, new RegExp(`app\\.ts:\\d+  ${specifier.replace(/[.*+?^${}()|[\\]\\]/g, "\\specifier.replace(/[/.]/g, "\\$&")")}`));
+    assert.match(result.stderr, new RegExp("app\\.ts:\\d+  " + specifier.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }
   assert.match(result.stderr, /3 unresolved imports/);
 });
