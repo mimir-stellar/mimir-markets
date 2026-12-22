@@ -370,3 +370,161 @@ fn history_read_cost_is_independent_of_roster_size() {
     assert!(hist_big.mem_bytes <= hist_small.mem_bytes + hist_small.mem_bytes / 20);
     assert!(hist_big.instructions < roster_big.instructions);
 }
+
+/// TTL of a persistent history entry, or `None` when the entry is absent.
+fn entry_ttl(f: &Fixture, key: DataKey) -> Option<u32> {
+    f.env.as_contract(&f.contract_id, || {
+        f.env.storage().persistent().get_ttl(&key)
+    })
+}
+
+#[test]
+fn bump_claim_history_refuses_oversized_range_before_any_storage_read() {
+    let f = Fixture::new(500, 0);
+    let (id, _, _) = claim_with_challengers(&f, 2); // seq 1..3
+
+    // The range guard runs before any storage read, so even an unknown claim
+    // reports the oversized range rather than ClaimNotFound.
+    assert_eq!(
+        f.client()
+            .try_bump_claim_history(&id, &1, &(MAX_HISTORY_PAGE_SIZE + 1)),
+        Err(Ok(Error::HistoryPageTooLarge))
+    );
+    assert_eq!(
+        f.client()
+            .try_bump_claim_history(&42, &1, &(MAX_HISTORY_PAGE_SIZE + 1)),
+        Err(Ok(Error::HistoryPageTooLarge))
+    );
+
+    // No entry TTL was touched by the refused calls.
+    let before = entry_ttl(&f, DataKey::ClaimHistoryEntry(id, 1));
+    assert!(before.is_some());
+    assert_eq!(
+        f.client()
+            .try_bump_claim_history(&id, &1, &(MAX_HISTORY_PAGE_SIZE + 1)),
+        Err(Ok(Error::HistoryPageTooLarge))
+    );
+    assert_eq!(entry_ttl(&f, DataKey::ClaimHistoryEntry(id, 1)), before);
+}
+
+#[test]
+fn bump_claim_history_with_zero_count_bumps_nothing() {
+    let f = Fixture::new(500, 0);
+    let (id, _, _) = claim_with_challengers(&f, 2);
+
+    let head_before = entry_ttl(&f, DataKey::ClaimHistoryHead(id));
+    let entry_before = entry_ttl(&f, DataKey::ClaimHistoryEntry(id, 1));
+
+    assert_eq!(f.client().bump_claim_history(&id, &1, &0), 0);
+
+    assert_eq!(entry_ttl(&f, DataKey::ClaimHistoryHead(id)), head_before);
+    assert_eq!(
+        entry_ttl(&f, DataKey::ClaimHistoryEntry(id, 1)),
+        entry_before
+    );
+}
+
+#[test]
+fn bump_claim_history_unknown_claim_is_not_found() {
+    let f = Fixture::new(500, 0);
+    assert_eq!(
+        f.client().try_bump_claim_history(&42, &1, &1),
+        Err(Ok(Error::ClaimNotFound))
+    );
+}
+
+#[test]
+fn bump_claim_history_extends_ttl_and_returns_bumped_count() {
+    let f = Fixture::new(500, 0);
+    let (id, _, _) = claim_with_challengers(&f, 3); // seq 1..4
+
+    let head_before = entry_ttl(&f, DataKey::ClaimHistoryHead(id)).unwrap();
+    let entries_before: std::vec::Vec<u32> = (1..=4)
+        .map(|seq| entry_ttl(&f, DataKey::ClaimHistoryEntry(id, seq)).unwrap())
+        .collect();
+
+    // Advance the ledger so the bump has room to extend the TTL.
+    f.advance_by(100);
+
+    let bumped = f.client().bump_claim_history(&id, &1, &4);
+    assert_eq!(bumped, 4);
+
+    let head_after = entry_ttl(&f, DataKey::ClaimHistoryHead(id)).unwrap();
+    assert!(
+        head_after > head_before,
+        "head TTL must be extended: {} -> {}",
+        head_before,
+        head_after
+    );
+    for (i, seq) in (1..=4).enumerate() {
+        let after = entry_ttl(&f, DataKey::ClaimHistoryEntry(id, seq)).unwrap();
+        assert!(
+            after > entries_before[i],
+            "entry {} TTL must be extended: {} -> {}",
+            seq,
+            entries_before[i],
+            after
+        );
+    }
+
+    // A partial range only bumps the requested entries.
+    let untouched_before = entry_ttl(&f, DataKey::ClaimHistoryEntry(id, 4)).unwrap();
+    f.advance_by(100);
+    let bumped = f.client().bump_claim_history(&id, &1, &2);
+    assert_eq!(bumped, 2);
+    assert_eq!(
+        entry_ttl(&f, DataKey::ClaimHistoryEntry(id, 4)),
+        Some(untouched_before),
+        "entries outside the range are not bumped"
+    );
+}
+
+#[test]
+fn bump_claim_history_skips_archived_entries_without_failing() {
+    let f = Fixture::new(500, 0);
+    let (id, _, _) = claim_with_challengers(&f, 4); // seq 1..5
+    remove_key(&f, DataKey::ClaimHistoryEntry(id, 3));
+
+    let before_1 = entry_ttl(&f, DataKey::ClaimHistoryEntry(id, 1)).unwrap();
+    let before_2 = entry_ttl(&f, DataKey::ClaimHistoryEntry(id, 2)).unwrap();
+    let before_4 = entry_ttl(&f, DataKey::ClaimHistoryEntry(id, 4)).unwrap();
+    let before_5 = entry_ttl(&f, DataKey::ClaimHistoryEntry(id, 5)).unwrap();
+
+    f.advance_by(100);
+
+    // Range 1..=5 contains one archived entry: 4 present entries are bumped.
+    let bumped = f.client().bump_claim_history(&id, &1, &5);
+    assert_eq!(bumped, 4);
+
+    assert!(entry_ttl(&f, DataKey::ClaimHistoryEntry(id, 1)).unwrap() > before_1);
+    assert!(entry_ttl(&f, DataKey::ClaimHistoryEntry(id, 2)).unwrap() > before_2);
+    assert_eq!(entry_ttl(&f, DataKey::ClaimHistoryEntry(id, 3)), None);
+    assert!(entry_ttl(&f, DataKey::ClaimHistoryEntry(id, 4)).unwrap() > before_4);
+    assert!(entry_ttl(&f, DataKey::ClaimHistoryEntry(id, 5)).unwrap() > before_5);
+
+    // A range covering only archived entries bumps nothing and does not fail.
+    remove_key(&f, DataKey::ClaimHistoryEntry(id, 2));
+    assert_eq!(f.client().bump_claim_history(&id, &2, &1), 0);
+
+    // A range entirely past the head bumps nothing and does not fail.
+    assert_eq!(f.client().bump_claim_history(&id, &100, &5), 0);
+}
+
+#[test]
+fn bump_claim_history_requires_no_auth_and_moves_no_funds() {
+    let f = Fixture::new(500, 0);
+    let (id, creator, challengers) = claim_with_challengers(&f, 2);
+
+    let token = f.token_client();
+    let creator_before = token.balance(&creator);
+    let challenger_before = token.balance(&challengers[0]);
+    let contract_before = token.balance(&f.contract_id);
+
+    // No auth is mocked for this call: it must succeed without any signer.
+    let bumped = f.client().bump_claim_history(&id, &1, &3);
+    assert_eq!(bumped, 3);
+
+    assert_eq!(token.balance(&creator), creator_before);
+    assert_eq!(token.balance(&challengers[0]), challenger_before);
+    assert_eq!(token.balance(&f.contract_id), contract_before);
+}
