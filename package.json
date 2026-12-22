@@ -21,6 +21,8 @@
     "check:locales": "node scripts/check-locale-completeness.mjs",
     "check:locales:strict": "node scripts/check-locale-completeness.mjs --strict",
     "check:driver-parity": "node scripts/ci/check-driver-parity.mjs",
+    "check:contract-modules": "node scripts/ci/check-contract-modules.mjs",
+    "check:imports": "node scripts/ci/check-import-resolution.mjs",
     "ci:changed-paths": "node scripts/ci/changed-paths.mjs",
     "check:lockfile": "git diff --exit-code package-lock.json",
     "check:toolchains": "tsx scripts/check-contract-toolchains.ts",
@@ -97,7 +99,8 @@
     "test:visual": "playwright test --config=playwright.visual.config.ts",
     "test:visual:update": "playwright test --config=playwright.visual.config.ts --update-snapshots",
     "release:check-plan": "tsx scripts/release-check-plan.ts",
-    "prepack": "node scripts/check-tracked-path-case.mjs"
+    "prepack": "node scripts/check-tracked-path-case.mjs",
+    "check:worker-env-docs": "node scripts/check-worker-env-docs.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.52.0",

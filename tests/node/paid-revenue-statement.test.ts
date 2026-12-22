@@ -69,13 +69,14 @@ test("owner revenue statement rejects negative atomic amounts", () => {
   );
 });
 
-test("baselineAtomic parses exact 7-decimal strings and fails safe to 0n on invalid inputs", () => {
+test("baselineAtomic parses exact 7-decimal strings and rejects malformed inputs by name", () => {
   assert.equal(baselineAtomic({ PAYMENTS_BASELINE_USDC: "12.3456789" }), 123_456_789n);
   assert.equal(baselineAtomic({ PAYMENTS_BASELINE_USDC: "0.0000001" }), 1n);
   assert.equal(baselineAtomic({ PAYMENTS_BASELINE_USDC: "" }), 0n);
-  assert.equal(baselineAtomic({ PAYMENTS_BASELINE_USDC: "-5" }), 0n);
-  assert.equal(baselineAtomic({ PAYMENTS_BASELINE_USDC: "1.12345678" }), 0n);
-  assert.equal(baselineAtomic({ PAYMENTS_BASELINE_USDC: "not-a-number" }), 0n);
+  // #1159: malformed baselines are reported instead of silently resetting totals to zero.
+  for (const value of ["-5", "1.12345678", "not-a-number"]) {
+    assert.throws(() => baselineAtomic({ PAYMENTS_BASELINE_USDC: value }), /PAYMENTS_BASELINE_USDC/);
+  }
 });
 
 test("getRevenueSummary exposes exact atomic strings and adds baseline without float rounding", async () => {

@@ -19,12 +19,15 @@ import { challengeClaim } from "../../../lib/contract";
 import { getCouncilWallet, readAgentBalances } from "../../../lib/agent-wallets";
 import { kellyFraction } from "../../../lib/kelly";
 import { createThrottle } from "../../../lib/agent-bootstrap";
+import { unitsToUsdc } from "../../../lib/usdc";
 import { parseCouncilConfig } from "./config";
 import {
   type PersonaSpec,
   personaSecretEnv,
 } from "../personas";
 import {
+  buyPeerReasoning,
+  substantivePeerReads,
   claimStatementDigest,
   peerReasoningCacheKey,
 } from "./peer-reasoning";
@@ -68,6 +71,255 @@ export function peerReasoningKey(
   statementDigest: string,
 ): string {
   return peerReasoningCacheKey(claimId, personaSlug, statementDigest);
+}
+
+/**
+ * Skip reasons produced by the pure pre-check before any peer-read purchase or
+ * LLM evaluation.
+ */
+export type PersonaPrecheckSkipReason =
+  | "private"
+  | "self-created"
+  | "full"
+  | "already-challenged"
+  | "insufficient-balance";
+
+export interface PersonaClaimPrecheckInput {
+  persona: PersonaSpec;
+  claim: ClaimOnChain;
+  /** Persona's Stellar public address (`G…`). */
+  address: string;
+  /**
+   * Persona's USDC balance in display units, or `null` if no USDC trustline.
+   * When omitted (`undefined`), only the zero-RPC claim/roster checks run.
+   */
+  usdcBalance?: number | null;
+}
+
+export interface PersonaClaimPrecheckResult {
+  eligible: boolean;
+  skipReason?: PersonaPrecheckSkipReason;
+  detail?: string;
+}
+
+/**
+ * Pure pre-check for whether a persona can still stake on a claim.
+ *
+ * Runs the cheap skip checks (private, self-created, full, already-challenged,
+ * and optionally insufficient bankroll) with no I/O so the council worker can
+ * gate paid peer-reasoning reads before spending USDC.
+ *
+ * Address comparisons are exact (case-sensitive Stellar `G…` strkeys).
+ */
+export function precheckPersonaForClaim(
+  input: PersonaClaimPrecheckInput,
+): PersonaClaimPrecheckResult {
+  const { persona, claim, address, usdcBalance } = input;
+
+  if (claim.isPrivate) {
+    return { eligible: false, skipReason: "private", detail: "claim is private" };
+  }
+  if (claim.creator === address) {
+    return { eligible: false, skipReason: "self-created", detail: "persona created this claim" };
+  }
+  // `maxChallengers` of 0 means unlimited.
+  if (claim.maxChallengers > 0 && claim.challengerCount >= claim.maxChallengers) {
+    return {
+      eligible: false,
+      skipReason: "full",
+      detail: `challenger slots full (${claim.challengerCount}/${claim.maxChallengers})`,
+    };
+  }
+  if (claim.challengerAddresses.includes(address)) {
+    return {
+      eligible: false,
+      skipReason: "already-challenged",
+      detail: "persona already challenged this claim",
+    };
+  }
+
+  if (usdcBalance !== undefined) {
+    const baseStakeUsdc = persona.stakeUsdc ?? DEFAULT_STAKE_USDC;
+    if (usdcBalance === null) {
+      return {
+        eligible: false,
+        skipReason: "insufficient-balance",
+        detail: "no USDC trustline",
+      };
+    }
+    if (usdcBalance < baseStakeUsdc * 2) {
+      return {
+        eligible: false,
+        skipReason: "insufficient-balance",
+        detail: `insufficient USDC (account ${usdcBalance.toFixed(2)}, need ${(baseStakeUsdc * 2).toFixed(2)})`,
+      };
+    }
+  }
+
+  return { eligible: true };
+}
+
+export interface PeerReadCycleConfig {
+  enabled: boolean;
+  baseUrl: string;
+  readsPerPersona: number;
+  capUsdc: number;
+  delayMs: number;
+  dryRun?: boolean;
+}
+
+export interface ProcessPersonaClaimDeps {
+  getWalletAddress?: (persona: PersonaSpec) => string | null;
+  readBalances?: (address: string) => Promise<{ usdc: number | null; xlm?: number | null }>;
+  buyPeerReasoning?: typeof buyPeerReasoning;
+  runPersona?: (
+    persona: PersonaSpec,
+    claim: ClaimOnChain,
+    ctx: PersonaRunnerContext,
+  ) => Promise<PersonaStakeReceipt | null>;
+  logger?: Pick<Console, "log" | "warn">;
+}
+
+export interface ProcessPersonaClaimResult {
+  status: "skipped" | "dry-run" | "evaluated" | "staked";
+  skipReason?: PersonaPrecheckSkipReason | "missing-wallet";
+  peerReadsBought: number;
+  receipt: PersonaStakeReceipt | null;
+}
+
+export interface PeerReadPrecheckResult {
+  eligible: boolean;
+  skipReason?: PersonaPrecheckSkipReason | "missing-wallet";
+}
+
+/**
+ * Whether a persona can still stake on a claim, checked before any paid peer
+ * read: wallet present, the pure claim/roster checks (zero RPC), then the
+ * bankroll. The council worker gates its peer-read purchases on this.
+ */
+export async function precheckPersonaBeforePeerReads(
+  persona: PersonaSpec,
+  claim: ClaimOnChain,
+  deps: Pick<ProcessPersonaClaimDeps, "getWalletAddress" | "readBalances" | "logger"> = {},
+): Promise<PeerReadPrecheckResult> {
+  const logger = deps.logger ?? console;
+  const getWalletAddress =
+    deps.getWalletAddress ??
+    ((p: PersonaSpec) => {
+      if (!process.env[personaSecretEnv(p)]) {
+        logger.warn(
+          `[council:${p.slug}] missing ${personaSecretEnv(p)} — run "npm run agents:create-wallets" first.`,
+        );
+        return null;
+      }
+      return getCouncilWallet(p.slug).address;
+    });
+  const readBalances = deps.readBalances ?? readAgentBalances;
+
+  const address = getWalletAddress(persona);
+  if (!address) return { eligible: false, skipReason: "missing-wallet" };
+
+  // Stage 1: pure claim/roster pre-check (zero RPC, zero peer-read purchases).
+  const claimPrecheck = precheckPersonaForClaim({ persona, claim, address });
+  if (!claimPrecheck.eligible) return { eligible: false, skipReason: claimPrecheck.skipReason };
+
+  // Stage 2: bankroll pre-check before buying peer reads.
+  const balances = await readBalances(address);
+  const balancePrecheck = precheckPersonaForClaim({
+    persona,
+    claim,
+    address,
+    usdcBalance: balances.usdc,
+  });
+  if (!balancePrecheck.eligible) {
+    if (balances.usdc === null) {
+      logger.log(`[council:${persona.slug}] no USDC trustline — run "npm run agents:fund"`);
+    } else {
+      logger.log(
+        `[council:${persona.slug}] insufficient USDC (account ${balances.usdc.toFixed(2)}), skipping`,
+      );
+    }
+    return { eligible: false, skipReason: balancePrecheck.skipReason };
+  }
+  return { eligible: true };
+}
+
+/**
+ * Runs the pure eligibility pre-check for a (persona, claim) pair before
+ * buying any peer-reasoning reads or invoking `runPersonaForClaim`.
+ *
+ * Dependency overrides allow deterministic unit testing with stubbed wallet,
+ * RPC, and payment transports.
+ */
+export async function processPersonaClaimWithPeerReads(
+  persona: PersonaSpec,
+  claim: ClaimOnChain,
+  ctx: PersonaRunnerContext,
+  activePersonas: PersonaSpec[],
+  peerReads: PeerReadCycleConfig,
+  deps: ProcessPersonaClaimDeps = {},
+): Promise<ProcessPersonaClaimResult> {
+  const logger = deps.logger ?? console;
+  const buyPeerReasoningFn = deps.buyPeerReasoning ?? buyPeerReasoning;
+  const runPersona = deps.runPersona ?? runPersonaForClaim;
+
+  const precheck = await precheckPersonaBeforePeerReads(persona, claim, deps);
+  if (!precheck.eligible) {
+    return {
+      status: "skipped",
+      skipReason: precheck.skipReason,
+      peerReadsBought: 0,
+      receipt: null,
+    };
+  }
+
+  if (peerReads.dryRun) {
+    return {
+      status: "dry-run",
+      peerReadsBought: 0,
+      receipt: null,
+    };
+  }
+
+  let peerReadsBought = 0;
+  if (peerReads.enabled && peerReads.readsPerPersona > 0) {
+    const digest = claimStatementDigest(claim);
+    const reads = substantivePeerReads(
+      await buyPeerReasoningFn({
+        buyer: persona,
+        activePersonas,
+        claimId: claim.id,
+        baseUrl: peerReads.baseUrl,
+        readsPerPersona: peerReads.readsPerPersona,
+        capUsdc: peerReads.capUsdc,
+        delayMs: peerReads.delayMs,
+        statementDigest: digest,
+        claim,
+      }),
+    );
+    peerReadsBought = reads.length;
+    if (reads.length > 0) {
+      const formattedReads = reads.map(
+        (read) => `${read.sellerName}: ${read.reasoning}`,
+      );
+      ctx.peerReasoning?.set(peerReasoningCacheKey(claim.id, persona.slug, digest), formattedReads);
+      const paidUsdc = reads.reduce(
+        (sum, read) => sum + unitsToUsdc(BigInt(read.pricePaidUnits ?? "0")),
+        0,
+      );
+      logger.log(
+        `[council:${persona.slug}] bought ${reads.length} peer read(s) for claim #${claim.id} ` +
+        `(${paidUsdc.toFixed(6)} USDC)`,
+      );
+    }
+  }
+
+  const receipt = await runPersona(persona, claim, ctx);
+  return {
+    status: receipt ? "staked" : "evaluated",
+    peerReadsBought,
+    receipt,
+  };
 }
 
 function categoryMatches(persona: PersonaSpec, claim: ClaimOnChain): boolean {
@@ -197,11 +449,16 @@ export async function evaluatePersonaForClaim(
 /**
  * Full pipeline — runs decision + on-chain stake if all guards pass.
  * Returns a receipt when a stake is submitted, null otherwise.
+ *
+ * `signal` is the persona's evaluation deadline (see `persona-deadline.ts`).
+ * It is checked before each slow step and immediately before signing, so a
+ * persona whose deadline already fired can never submit a late stake.
  */
 export async function runPersonaForClaim(
   persona: PersonaSpec,
   claim: ClaimOnChain,
   ctx: PersonaRunnerContext,
+  signal?: AbortSignal,
 ): Promise<PersonaStakeReceipt | null> {
   if (!process.env[personaSecretEnv(persona)]) {
     console.warn(
@@ -216,32 +473,33 @@ export async function runPersonaForClaim(
   // EXACT address comparison: a Stellar `G…` strkey is case-sensitive base32, so
   // the EVM `toLowerCase()` pairing would never match and a persona could stake
   // against a market it created itself.
-  if (claim.isPrivate) return null;
-  if (claim.creator === address) return null;
-  // `maxChallengers` of 0 means unlimited.
-  if (claim.maxChallengers > 0 && claim.challengerCount >= claim.maxChallengers) return null;
-
-  // Already in? The roster came back with the claim, so this needs no call — and
-  // therefore has no "read failed, skip to be safe" branch that could stall a
-  // persona for a whole cycle on a flaky RPC.
-  if (claim.challengerAddresses.includes(address)) return null;
+  const claimPrecheck = precheckPersonaForClaim({ persona, claim, address });
+  if (!claimPrecheck.eligible) return null;
 
   // USDC bankroll — keep a 2x stake buffer so we never drain stakes dry. Fees are
   // XLM and separate, so staking cannot strand a persona for fees.
+  signal?.throwIfAborted();
   const balances = await readAgentBalances(address);
   const baseStakeUsdc = persona.stakeUsdc ?? DEFAULT_STAKE_USDC;
-  if (balances.usdc === null) {
-    console.log(`[council:${persona.slug}] no USDC trustline — run "npm run agents:fund"`);
-    return null;
-  }
-  if (balances.usdc < baseStakeUsdc * 2) {
-    console.log(
-      `[council:${persona.slug}] insufficient USDC (account ${balances.usdc.toFixed(2)}), skipping`,
-    );
+  const balancePrecheck = precheckPersonaForClaim({
+    persona,
+    claim,
+    address,
+    usdcBalance: balances.usdc,
+  });
+  if (!balancePrecheck.eligible || balances.usdc === null) {
+    if (balances.usdc === null) {
+      console.log(`[council:${persona.slug}] no USDC trustline — run "npm run agents:fund"`);
+    } else {
+      console.log(
+        `[council:${persona.slug}] insufficient USDC (account ${balances.usdc.toFixed(2)}), skipping`,
+      );
+    }
     return null;
   }
 
   // Decide.
+  signal?.throwIfAborted();
   const decision = await evaluatePersonaForClaim(persona, claim, ctx);
   if (!decision.shouldStake) {
     return null;
@@ -261,7 +519,9 @@ export async function runPersonaForClaim(
   }
 
   // One signature. No approve leg: the invocation carries auth for exactly this
-  // transfer of exactly this amount.
+  // transfer of exactly this amount. Last abort check: past this point the
+  // stake is signed and submitted, so a timed-out persona must stop here.
+  signal?.throwIfAborted();
   const staked = await challengeClaim(wallet.signer, claim.id, stakeUsdc);
   const txHash = staked.txHash;
 

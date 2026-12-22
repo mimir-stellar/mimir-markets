@@ -6,7 +6,7 @@ Contributor quick start for this repository. This guide covers the common iterat
 
 This repo pins its toolchains so that local and CI environments match.
 
-- **Node.js+** — use the version in [`.nvmrc`](.nvmrc). If you use [nvm](https://github.com/nvm-sh/nvm), run `nvm use` in the repo root.
+- **Node.js 22+** — use the version in [`.nvmrc`](.nvmrc). If you use [nvm](https://github.com/nvm-sh/nvm), run `nvm use` in the repo root.
 - **Rust** — use the toolchain in [`rust-toolchain.toml`](rust-toolchain.toml). If you use [rustup](https://rustup.rs/), `rustup show` should report the pinned version and `rustup toolchain install` will fetch it if needed.
 
 ## Install
@@ -76,6 +76,21 @@ Before opening a PR, run the TypeScript typechecker:
 npm run typecheck
 ```
 
+## Before packaging
+
+`npm pack` runs `npm run prepack` to check tracked files and directories in the
+Git index for:
+
+- **Case-only collisions**: for example, tracking both `Docs/a.md` and
+  `docs/b.md` reports `Case-only tracked path collision: "Docs" / "docs"`.
+- **Root-level scratch files**: ad-hoc scripts and stray notes at the repository
+  root (such as `search*.js`, `scratch*.ts`, `tmp*`, `temp*`, `debug*`,
+  `branch_structure.*`, or `*.py` / `*.tmp` / `*.bak` / `*.orig` / `*.swp` /
+  `*.log`) report `Disallowed root-level scratch file: "<file>"`.
+
+Rename or remove the conflicting paths in Git (or move reusable scripts into
+`scripts/` and notes into `docs/`) and rerun the check.
+
 ## Verified package script contract
 
 All contributor, CI, and release scripts in `package.json` are pinned against real targets on disk by [`lib/ops/package-script-contract.ts`](lib/ops/package-script-contract.ts) and verified offline by:
@@ -95,6 +110,8 @@ npm run check:schema-snapshot # Postgres schema snapshot gate (-- --write to upd
 npm run verify:migration-rehearsal # Migration up/down rehearsal from a synthetic read-index snapshot
 npm run check:locales:strict # Locale completeness check (non-strict: npm run check:locales)
 npm run check:driver-parity  # CI path-scope parity check
+npm run check:contract-modules # Contract test module declaration & local module::fn( check
+npm run check:imports        # Unresolved ./ and @/ imports (see docs/CI_IMPORT_RESOLUTION.md)
 npm run check:openapi        # Agent OpenAPI contract check (-- --write to regenerate)
 npm run verify:cache-backup -- tests/fixtures/cache-backup/valid.json
 npm run verify:release-readiness # Release checklist (-- --manifest <file> for revision-bound evidence)
@@ -106,14 +123,13 @@ npm run smoke:browser        # Secret-free Playwright browser smoke
 npm run test:contracts       # Soroban Rust contract test suite
 ```
 
+`npm run check:imports` runs before `typecheck` in CI: a `./` or `@/` import
+with no target file fails there first, with the file and line. Pre-existing
+unresolved imports are recorded in `scripts/ci/import-resolution-baseline.json`;
+see [docs/CI_IMPORT_RESOLUTION.md](docs/CI_IMPORT_RESOLUTION.md) before adding
+an entry.
+
 Single-command scripts forward trailing arguments via `npm run <script> -- <args...>` (for example `npm run check:openapi -- --write`, `npm run verify:cache-backup -- tests/fixtures/cache-backup/valid.json`, or `npm run test:node -- --no-cache`).
-
-## Before packaging
-
-`npm pack` runs `npm run prepack` to check tracked files and directories for
-case-only collisions in the Git index. For example, tracking both `Docs/a.md`
-and `docs/b.md` reports `Case-only tracked path collision: "Docs" / "docs"`.
-Rename the conflicting paths in Git and rerun the check.
 
 ## Wave PR conventions
 
@@ -121,3 +137,17 @@ Rename the conflicting paths in Git and rerun the check.
 - Keep the change focused on the issue being fixed; avoid unrelated refactors.
 - Link the PR to the issue with `Closes #<issue>`.
 - List the commands you ran and verified in the PR description.
+
+## Environment doctor
+
+Before running the web app or any worker locally, check `.env.local` with the
+environment doctor (`lib/env-doctor.ts`, CLI in `scripts/doctor.ts`). It
+validates Stellar address/seed/contract-id shapes, network passphrase pairs and
+shared-secret strength, and reports problems by variable name without ever
+printing a value:
+
+```bash
+npx tsx scripts/doctor.ts
+```
+
+See `docs/STELLAR_NETWORK.md` for the checked variables and exit behaviour.

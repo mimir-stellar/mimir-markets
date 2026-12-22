@@ -806,4 +806,7 @@ pub enum Error {
     /// The required payout rounding policy is unsupported. Use a supported
     /// preview version before submitting a pull; no funds or state are changed.
     UnsupportedRoundingPolicyVersion = 51,
+    /// A fee-ledger view detected an impossible accounting state where
+    /// claimed fees exceed accrued fees for a recipient or recipient class.
+    FeeLedgerInconsistent = 52,
 }

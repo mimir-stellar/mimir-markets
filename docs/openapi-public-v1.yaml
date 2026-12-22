@@ -720,6 +720,22 @@ paths:
                           routeKey: "/api/vs/[id]?invite"
                         schemaVersion: 1
                         cacheControl: "s-maxage=15, stale-while-revalidate=60"
+                      - id: vs.activity.list
+                        path: "/api/vs/{id}/activity"
+                        methods:
+                          - GET
+                        category: public_read
+                        summary: "List a claim's created, challenged, and resolved contract events."
+                        auth: none_or_invite
+                        paymentRequired: false
+                        rateLimit:
+                          tier: public_read
+                          dimensions:
+                            - ip
+                            - route
+                          routeKey: "/api/vs/[id]/activity"
+                        schemaVersion: 1
+                        cacheControl: "s-maxage=15, stale-while-revalidate=60"
                       - id: vs.reasoning.list
                         path: "/api/vs/{id}/reasoning"
                         methods:
@@ -879,7 +895,7 @@ paths:
                             - route
                           routeKey: "/api/research/manifest"
                         schemaVersion: 1
-                        cacheControl: no-store
+                        cacheControl: "public, s-maxage=300, stale-while-revalidate=600"
                       - id: share.card.get
                         path: "/api/share/{id}"
                         methods:
@@ -1275,7 +1291,7 @@ paths:
     get:
       operationId: listVsFeed
       summary: List public VS claims from the read index with cursor pagination.
-      description: "Returns public claims ordered by descending claim ID (`id_desc`), along with read-index freshness metadata (`cache`) and an optional `nextCursor` for pagination.\n\nPrivate claims are excluded from the public feed. Passing `refresh=1` triggers an index reconciliation before reading."
+      description: "Returns public claims sorted by newest, updated, or expiring, along with read-index freshness metadata (`cache`) and an opaque `nextCursor` for pagination.\n\nPrivate claims are excluded from the public feed. Passing `refresh=1` triggers an index reconciliation before reading."
       x-mimir-cache-control: "s-maxage=15, stale-while-revalidate=60"
       x-mimir-access-tier: public_read
       x-mimir-rate-limit-route: "/api/vs"
@@ -1291,10 +1307,20 @@ paths:
         - name: cursor
           in: query
           required: false
-          description: "Positive integer claim ID cursor (`id < cursor`). Repeating `cursor` with conflicting values is rejected with 400 `invalid_request` and a field-level error on `cursor`."
+          description: "Pass the opaque nextCursor from the previous page with the same filters and sort. Legacy positive integer claim IDs are accepted only for newest. Invalid or mismatched cursors return 400. Restart pagination if using a pre-upgrade cursor for updated or expiring. Repeating `cursor` with conflicting values is rejected with 400 `invalid_request` and a field-level error on `cursor`."
           schema:
-            type: integer
-            minimum: 1
+            type: string
+        - name: sort
+          in: query
+          required: false
+          description: "Sort by descending claim ID, descending update time, or ascending deadline. Equal sort keys use descending claim ID."
+          schema:
+            type: string
+            enum:
+              - newest
+              - updated
+              - expiring
+            default: newest
         - name: categories
           in: query
           required: false
@@ -1632,10 +1658,9 @@ paths:
                             description: Active schema/projection generation version.
                   nextCursor:
                     type:
-                      - integer
+                      - string
                       - "null"
-                    minimum: 1
-                    description: "Cursor ID for the next page, or null when no further pages exist."
+                    description: "Opaque filter- and sort-bound cursor for the next page, or null when no further pages exist."
               examples:
                 vsFeedPage:
                   summary: Paginated public VS claims with read-index freshness metadata.
@@ -2706,6 +2731,549 @@ paths:
                       retryable: true
                       retryAfterSeconds: 5
                       recoveryAction: retry_later
+  "/api/vs/{id}/activity":
+    get:
+      operationId: listVsActivity
+      summary: "List a claim's created, challenged, and resolved contract events."
+      description: "Returns the claim's lifecycle events, newest first, as read from the Soroban RPC event window. That window is rolling (about a week on Testnet), so an empty or partial list does not mean the claim has no older history.\n\nPrivate claims need their key in the `x-invite-key` header (not `?invite=`) and answer with `Cache-Control: private, no-store`; without a matching key they return the same 404 `not_found` as a claim that does not exist. A failed event scan returns 503 `upstream_unavailable`, never an empty list."
+      x-mimir-cache-control: "s-maxage=15, stale-while-revalidate=60 (public) | private, no-store (with x-invite-key)"
+      x-mimir-access-tier: public_read
+      x-mimir-rate-limit-route: "/api/vs/[id]/activity"
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: "Positive integer claim ID (`parsePositiveIntegerParam`)."
+          schema:
+            type: integer
+            minimum: 1
+        - name: x-invite-key
+          in: header
+          required: false
+          description: "Invite key for unlocking a private claim (`INVITE_KEY_PATTERN`)."
+          schema:
+            type: string
+            pattern: "^[A-Za-z0-9_-]{1,128}$"
+            minLength: 1
+            maxLength: 128
+      responses:
+        "200":
+          description: "List a claim's created, challenged, and resolved contract events."
+          content:
+            "application/json":
+              schema:
+                type: object
+                description: "Response payload for `GET /api/vs/{id}/activity`."
+                required:
+                  - rows
+                additionalProperties: false
+                properties:
+                  rows:
+                    type: array
+                    items:
+                      type: object
+                      description: "A claim lifecycle event read from Soroban (`lib/server/contract-activity.ts::ActivityRow`)."
+                      required:
+                        - kind
+                        - claimId
+                        - actor
+                        - stakeUsdc
+                        - txHash
+                        - ledger
+                        - at
+                      additionalProperties: false
+                      properties:
+                        kind:
+                          type: string
+                          enum:
+                            - created
+                            - challenged
+                            - resolved
+                        claimId:
+                          type: integer
+                          minimum: 1
+                        actor:
+                          type: string
+                          description: "Creator or challenger strkey. Empty for `resolved`, which logs no actor."
+                        stakeUsdc:
+                          type: number
+                          minimum: 0
+                          description: "Display USDC staked. Only meaningful for `challenged`."
+                        txHash:
+                          type: string
+                          description: Transaction that emitted the event.
+                        ledger:
+                          type: integer
+                          minimum: 0
+                        at:
+                          type: integer
+                          minimum: 0
+                          description: Ledger close time in unix seconds.
+                        category:
+                          type: string
+                          description: "Present on `created`."
+                        winnerSide:
+                          type: integer
+                          minimum: 1
+                          maximum: 4
+                          description: "Present on `resolved`: 1 creator, 2 challengers, 3 draw, 4 unresolvable."
+                        confidence:
+                          type: integer
+                          minimum: 0
+                          maximum: 100
+                          description: "Present on `resolved`: verdict confidence."
+                        summary:
+                          type: string
+                          maxLength: 180
+                          description: "Present on `resolved`: truncated oracle reasoning."
+              examples:
+                vsActivity:
+                  summary: "Retained contract events for claim 42, newest first."
+                  x-mimir-response-headers:
+                    Cache-Control: "s-maxage=15, stale-while-revalidate=60"
+                    Vary: x-invite-key
+                  value:
+                    rows:
+                      - kind: challenged
+                        claimId: 42
+                        actor: GDJZRBH4KNOVBTOZBCLFGF5FW3VQIEWEXCGN7V4MLLJNV4TQZFWG47C3
+                        stakeUsdc: 25
+                        txHash: b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2
+                        ledger: 1200360
+                        at: 1755198200
+                      - kind: created
+                        claimId: 42
+                        actor: GB7RICBT3KM36Z5VDUFC63BYHTVZXM6IQZMWJ3LRNSM5RM63TRTJARRK
+                        stakeUsdc: 0
+                        txHash: a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+                        ledger: 1200000
+                        at: 1755196400
+                        category: crypto
+        "400":
+          description: Invalid path or query parameter.
+          x-mimir-error-codes:
+            - invalid_request
+          content:
+            "application/json":
+              schema:
+                type: object
+                description: "Structured error envelope from `lib/api/errors.ts`."
+                required:
+                  - error
+                additionalProperties: false
+                properties:
+                  error:
+                    type: object
+                    required:
+                      - code
+                      - message
+                      - retryable
+                    additionalProperties: false
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - invalid_request
+                          - invalid_signature
+                          - unsupported_version
+                          - payload_too_large
+                          - idempotency_conflict
+                          - invalid_cursor
+                          - unauthenticated
+                          - nonce_reused
+                          - request_expired
+                          - clock_skew
+                          - forbidden
+                          - capability_missing
+                          - agent_revoked
+                          - agent_paused
+                          - not_found
+                          - conflict
+                          - precondition_failed
+                          - rate_limited
+                          - budget_exhausted
+                          - upstream_unavailable
+                          - internal_error
+                        description: Stable machine error code.
+                      message:
+                        type: string
+                        description: Human-readable error detail.
+                      retryable:
+                        type: boolean
+                        description: Whether repeating the request after waiting or fixing freshness can succeed.
+                      recoveryAction:
+                        type: string
+                        enum:
+                          - refresh_request
+                          - reconnect_wallet
+                          - retry_later
+                        description: "Advisory recovery action; does not change retryable or authorize an operation."
+                      retryAfterSeconds:
+                        type: number
+                        minimum: 0
+                        description: Suggested backoff in seconds when retryable.
+                      field:
+                        type: string
+                        description: Request parameter or field that failed validation.
+                      requestId:
+                        type: string
+                        description: Optional caller correlation ID.
+                      trace_id:
+                        type: string
+                        description: Ambient server trace ID when executed inside a traced route.
+              examples:
+                invalidInviteKey:
+                  summary: "Path `{id}` is not a positive integer or `x-invite-key` is malformed."
+                  x-mimir-error-code: invalid_request
+                  x-mimir-response-headers:
+                    Cache-Control: no-store
+                  value:
+                    error:
+                      code: invalid_request
+                      message: Invalid invite key
+                      retryable: false
+                      field: x-invite-key
+        "404":
+          description: "Requested resource was not found (or is private without a valid invite key)."
+          x-mimir-error-codes:
+            - not_found
+          content:
+            "application/json":
+              schema:
+                type: object
+                description: "Structured error envelope from `lib/api/errors.ts`."
+                required:
+                  - error
+                additionalProperties: false
+                properties:
+                  error:
+                    type: object
+                    required:
+                      - code
+                      - message
+                      - retryable
+                    additionalProperties: false
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - invalid_request
+                          - invalid_signature
+                          - unsupported_version
+                          - payload_too_large
+                          - idempotency_conflict
+                          - invalid_cursor
+                          - unauthenticated
+                          - nonce_reused
+                          - request_expired
+                          - clock_skew
+                          - forbidden
+                          - capability_missing
+                          - agent_revoked
+                          - agent_paused
+                          - not_found
+                          - conflict
+                          - precondition_failed
+                          - rate_limited
+                          - budget_exhausted
+                          - upstream_unavailable
+                          - internal_error
+                        description: Stable machine error code.
+                      message:
+                        type: string
+                        description: Human-readable error detail.
+                      retryable:
+                        type: boolean
+                        description: Whether repeating the request after waiting or fixing freshness can succeed.
+                      recoveryAction:
+                        type: string
+                        enum:
+                          - refresh_request
+                          - reconnect_wallet
+                          - retry_later
+                        description: "Advisory recovery action; does not change retryable or authorize an operation."
+                      retryAfterSeconds:
+                        type: number
+                        minimum: 0
+                        description: Suggested backoff in seconds when retryable.
+                      field:
+                        type: string
+                        description: Request parameter or field that failed validation.
+                      requestId:
+                        type: string
+                        description: Optional caller correlation ID.
+                      trace_id:
+                        type: string
+                        description: Ambient server trace ID when executed inside a traced route.
+              examples:
+                notFound:
+                  summary: "Claim does not exist, or is private and no matching `x-invite-key` was sent."
+                  x-mimir-error-code: not_found
+                  x-mimir-response-headers:
+                    Cache-Control: no-store
+                  value:
+                    error:
+                      code: not_found
+                      message: VS not found
+                      retryable: false
+        "429":
+          description: "Rate limit exceeded for the `public_read` access tier."
+          x-mimir-error-codes:
+            - rate_limited
+          content:
+            "application/json":
+              schema:
+                type: object
+                description: "Structured error envelope from `lib/api/errors.ts`."
+                required:
+                  - error
+                additionalProperties: false
+                properties:
+                  error:
+                    type: object
+                    required:
+                      - code
+                      - message
+                      - retryable
+                    additionalProperties: false
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - invalid_request
+                          - invalid_signature
+                          - unsupported_version
+                          - payload_too_large
+                          - idempotency_conflict
+                          - invalid_cursor
+                          - unauthenticated
+                          - nonce_reused
+                          - request_expired
+                          - clock_skew
+                          - forbidden
+                          - capability_missing
+                          - agent_revoked
+                          - agent_paused
+                          - not_found
+                          - conflict
+                          - precondition_failed
+                          - rate_limited
+                          - budget_exhausted
+                          - upstream_unavailable
+                          - internal_error
+                        description: Stable machine error code.
+                      message:
+                        type: string
+                        description: Human-readable error detail.
+                      retryable:
+                        type: boolean
+                        description: Whether repeating the request after waiting or fixing freshness can succeed.
+                      recoveryAction:
+                        type: string
+                        enum:
+                          - refresh_request
+                          - reconnect_wallet
+                          - retry_later
+                        description: "Advisory recovery action; does not change retryable or authorize an operation."
+                      retryAfterSeconds:
+                        type: number
+                        minimum: 0
+                        description: Suggested backoff in seconds when retryable.
+                      field:
+                        type: string
+                        description: Request parameter or field that failed validation.
+                      requestId:
+                        type: string
+                        description: Optional caller correlation ID.
+                      trace_id:
+                        type: string
+                        description: Ambient server trace ID when executed inside a traced route.
+              examples:
+                rateLimited:
+                  summary: Public read rate limit exceeded.
+                  x-mimir-error-code: rate_limited
+                  x-mimir-response-headers:
+                    retry-after: "60"
+                    Cache-Control: no-store
+                  value:
+                    error:
+                      code: rate_limited
+                      message: "ip limit exceeded; retry in 60s"
+                      retryable: true
+                      retryAfterSeconds: 60
+                      recoveryAction: retry_later
+        "500":
+          description: Internal server error.
+          x-mimir-error-codes:
+            - internal_error
+          content:
+            "application/json":
+              schema:
+                type: object
+                description: "Structured error envelope from `lib/api/errors.ts`."
+                required:
+                  - error
+                additionalProperties: false
+                properties:
+                  error:
+                    type: object
+                    required:
+                      - code
+                      - message
+                      - retryable
+                    additionalProperties: false
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - invalid_request
+                          - invalid_signature
+                          - unsupported_version
+                          - payload_too_large
+                          - idempotency_conflict
+                          - invalid_cursor
+                          - unauthenticated
+                          - nonce_reused
+                          - request_expired
+                          - clock_skew
+                          - forbidden
+                          - capability_missing
+                          - agent_revoked
+                          - agent_paused
+                          - not_found
+                          - conflict
+                          - precondition_failed
+                          - rate_limited
+                          - budget_exhausted
+                          - upstream_unavailable
+                          - internal_error
+                        description: Stable machine error code.
+                      message:
+                        type: string
+                        description: Human-readable error detail.
+                      retryable:
+                        type: boolean
+                        description: Whether repeating the request after waiting or fixing freshness can succeed.
+                      recoveryAction:
+                        type: string
+                        enum:
+                          - refresh_request
+                          - reconnect_wallet
+                          - retry_later
+                        description: "Advisory recovery action; does not change retryable or authorize an operation."
+                      retryAfterSeconds:
+                        type: number
+                        minimum: 0
+                        description: Suggested backoff in seconds when retryable.
+                      field:
+                        type: string
+                        description: Request parameter or field that failed validation.
+                      requestId:
+                        type: string
+                        description: Optional caller correlation ID.
+                      trace_id:
+                        type: string
+                        description: Ambient server trace ID when executed inside a traced route.
+              examples:
+                internalError:
+                  summary: Unhandled activity read error.
+                  x-mimir-error-code: internal_error
+                  x-mimir-response-headers:
+                    retry-after: "5"
+                    Cache-Control: no-store
+                  value:
+                    error:
+                      code: internal_error
+                      message: Unable to load VS activity
+                      retryable: true
+                      retryAfterSeconds: 5
+                      recoveryAction: retry_later
+        "503":
+          description: Upstream dependency or database is temporarily unavailable.
+          x-mimir-error-codes:
+            - upstream_unavailable
+          content:
+            "application/json":
+              schema:
+                type: object
+                description: "Structured error envelope from `lib/api/errors.ts`."
+                required:
+                  - error
+                additionalProperties: false
+                properties:
+                  error:
+                    type: object
+                    required:
+                      - code
+                      - message
+                      - retryable
+                    additionalProperties: false
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - invalid_request
+                          - invalid_signature
+                          - unsupported_version
+                          - payload_too_large
+                          - idempotency_conflict
+                          - invalid_cursor
+                          - unauthenticated
+                          - nonce_reused
+                          - request_expired
+                          - clock_skew
+                          - forbidden
+                          - capability_missing
+                          - agent_revoked
+                          - agent_paused
+                          - not_found
+                          - conflict
+                          - precondition_failed
+                          - rate_limited
+                          - budget_exhausted
+                          - upstream_unavailable
+                          - internal_error
+                        description: Stable machine error code.
+                      message:
+                        type: string
+                        description: Human-readable error detail.
+                      retryable:
+                        type: boolean
+                        description: Whether repeating the request after waiting or fixing freshness can succeed.
+                      recoveryAction:
+                        type: string
+                        enum:
+                          - refresh_request
+                          - reconnect_wallet
+                          - retry_later
+                        description: "Advisory recovery action; does not change retryable or authorize an operation."
+                      retryAfterSeconds:
+                        type: number
+                        minimum: 0
+                        description: Suggested backoff in seconds when retryable.
+                      field:
+                        type: string
+                        description: Request parameter or field that failed validation.
+                      requestId:
+                        type: string
+                        description: Optional caller correlation ID.
+                      trace_id:
+                        type: string
+                        description: Ambient server trace ID when executed inside a traced route.
+              examples:
+                scanFailed:
+                  summary: Soroban RPC could not be scanned for events.
+                  x-mimir-error-code: upstream_unavailable
+                  x-mimir-response-headers:
+                    retry-after: "30"
+                    Cache-Control: no-store
+                  value:
+                    error:
+                      code: upstream_unavailable
+                      message: VS activity is temporarily unavailable
+                      retryable: true
+                      retryAfterSeconds: 30
+                      recoveryAction: retry_later
   "/api/vs/{id}/reasoning":
     get:
       operationId: getVsReasoningTimeline
@@ -3587,6 +4155,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -3744,10 +4313,11 @@ paths:
         - name: limit
           in: query
           required: false
-          description: "Maximum number of opportunities to return (`Number.parseInt(limit, 10)`)."
+          description: "Maximum number of opportunities to return, written as a canonical decimal integer between 1 and 100 (no sign, leading zero, decimal point, exponent, or whitespace). Defaults to 6 when omitted or empty; any other value is rejected with 400 `invalid_request` and a field-level error on `limit`."
           schema:
             type: integer
             minimum: 1
+            maximum: 100
       responses:
         "200":
           description: List source-backed challenge and claim creation opportunities.
@@ -3973,12 +4543,12 @@ paths:
                         description: Ambient server trace ID when executed inside a traced route.
               examples:
                 invalidLimit:
-                  summary: "`limit` query parameter is not a valid integer."
+                  summary: "`limit` query parameter is not a canonical integer between 1 and 100."
                   x-mimir-error-code: invalid_request
                   value:
                     error:
                       code: invalid_request
-                      message: limit must be a valid integer
+                      message: limit must be between 1 and 100
                       retryable: false
                       field: limit
         "404":
@@ -4818,6 +5388,7 @@ paths:
                       - workerAgesSec
                       - workerTraceIds
                       - agentBalancesUsdc
+                      - agentBalanceAgesSec
                     additionalProperties: false
                     properties:
                       indexLastSyncAgeSec:
@@ -4871,6 +5442,14 @@ paths:
                           type:
                             - number
                             - "null"
+                      agentBalanceAgesSec:
+                        type: object
+                        description: "Age in seconds of each cached agent USDC balance reading (30s cache TTL, 300s staleness bound before falling back to null), or null when no reading exists."
+                        additionalProperties:
+                          type:
+                            - integer
+                            - "null"
+                          minimum: 0
                   operationalStatusUrl:
                     type: string
                     const: "/api/health/status"
@@ -4905,6 +5484,9 @@ paths:
                       agentBalancesUsdc:
                         oracle: 125.5
                         market_creator: 84
+                      agentBalanceAgesSec:
+                        oracle: 12
+                        market_creator: 12
                       workerDetails:
                         oracle: null
                         market_creator: null
@@ -4980,6 +5562,7 @@ paths:
                       - workerAgesSec
                       - workerTraceIds
                       - agentBalancesUsdc
+                      - agentBalanceAgesSec
                     additionalProperties: false
                     properties:
                       indexLastSyncAgeSec:
@@ -5033,6 +5616,14 @@ paths:
                           type:
                             - number
                             - "null"
+                      agentBalanceAgesSec:
+                        type: object
+                        description: "Age in seconds of each cached agent USDC balance reading (30s cache TTL, 300s staleness bound before falling back to null), or null when no reading exists."
+                        additionalProperties:
+                          type:
+                            - integer
+                            - "null"
+                          minimum: 0
                   operationalStatusUrl:
                     type: string
                     const: "/api/health/status"
@@ -6227,10 +6818,9 @@ components:
                   description: Active schema/projection generation version.
         nextCursor:
           type:
-            - integer
+            - string
             - "null"
-          minimum: 1
-          description: "Cursor ID for the next page, or null when no further pages exist."
+          description: "Opaque filter- and sort-bound cursor for the next page, or null when no further pages exist."
     VSDetailResponse:
       type: object
       description: "Response payload for `GET /api/vs/{id}`."
@@ -6809,6 +7399,127 @@ components:
                   type: integer
                   minimum: 1
                   description: Active schema/projection generation version.
+    VSActivityRow:
+      type: object
+      description: "A claim lifecycle event read from Soroban (`lib/server/contract-activity.ts::ActivityRow`)."
+      required:
+        - kind
+        - claimId
+        - actor
+        - stakeUsdc
+        - txHash
+        - ledger
+        - at
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          enum:
+            - created
+            - challenged
+            - resolved
+        claimId:
+          type: integer
+          minimum: 1
+        actor:
+          type: string
+          description: "Creator or challenger strkey. Empty for `resolved`, which logs no actor."
+        stakeUsdc:
+          type: number
+          minimum: 0
+          description: "Display USDC staked. Only meaningful for `challenged`."
+        txHash:
+          type: string
+          description: Transaction that emitted the event.
+        ledger:
+          type: integer
+          minimum: 0
+        at:
+          type: integer
+          minimum: 0
+          description: Ledger close time in unix seconds.
+        category:
+          type: string
+          description: "Present on `created`."
+        winnerSide:
+          type: integer
+          minimum: 1
+          maximum: 4
+          description: "Present on `resolved`: 1 creator, 2 challengers, 3 draw, 4 unresolvable."
+        confidence:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: "Present on `resolved`: verdict confidence."
+        summary:
+          type: string
+          maxLength: 180
+          description: "Present on `resolved`: truncated oracle reasoning."
+    VSActivityResponse:
+      type: object
+      description: "Response payload for `GET /api/vs/{id}/activity`."
+      required:
+        - rows
+      additionalProperties: false
+      properties:
+        rows:
+          type: array
+          items:
+            type: object
+            description: "A claim lifecycle event read from Soroban (`lib/server/contract-activity.ts::ActivityRow`)."
+            required:
+              - kind
+              - claimId
+              - actor
+              - stakeUsdc
+              - txHash
+              - ledger
+              - at
+            additionalProperties: false
+            properties:
+              kind:
+                type: string
+                enum:
+                  - created
+                  - challenged
+                  - resolved
+              claimId:
+                type: integer
+                minimum: 1
+              actor:
+                type: string
+                description: "Creator or challenger strkey. Empty for `resolved`, which logs no actor."
+              stakeUsdc:
+                type: number
+                minimum: 0
+                description: "Display USDC staked. Only meaningful for `challenged`."
+              txHash:
+                type: string
+                description: Transaction that emitted the event.
+              ledger:
+                type: integer
+                minimum: 0
+              at:
+                type: integer
+                minimum: 0
+                description: Ledger close time in unix seconds.
+              category:
+                type: string
+                description: "Present on `created`."
+              winnerSide:
+                type: integer
+                minimum: 1
+                maximum: 4
+                description: "Present on `resolved`: 1 creator, 2 challengers, 3 draw, 4 unresolvable."
+              confidence:
+                type: integer
+                minimum: 0
+                maximum: 100
+                description: "Present on `resolved`: verdict confidence."
+              summary:
+                type: string
+                maxLength: 180
+                description: "Present on `resolved`: truncated oracle reasoning."
     ReasoningEvidenceRef:
       type: object
       description: "Captured source reference backing a reasoning event (`lib/reasoning/schema.ts::EvidenceRef`)."
@@ -7672,6 +8383,7 @@ components:
         - workerAgesSec
         - workerTraceIds
         - agentBalancesUsdc
+        - agentBalanceAgesSec
       additionalProperties: false
       properties:
         indexLastSyncAgeSec:
@@ -7725,6 +8437,14 @@ components:
             type:
               - number
               - "null"
+        agentBalanceAgesSec:
+          type: object
+          description: "Age in seconds of each cached agent USDC balance reading (30s cache TTL, 300s staleness bound before falling back to null), or null when no reading exists."
+          additionalProperties:
+            type:
+              - integer
+              - "null"
+            minimum: 0
     HealthProbeResponse:
       type: object
       description: "Response payload for `GET /api/health` (`app/api/health/route.ts`)."
@@ -7789,6 +8509,7 @@ components:
             - workerAgesSec
             - workerTraceIds
             - agentBalancesUsdc
+            - agentBalanceAgesSec
           additionalProperties: false
           properties:
             indexLastSyncAgeSec:
@@ -7842,6 +8563,14 @@ components:
                 type:
                   - number
                   - "null"
+            agentBalanceAgesSec:
+              type: object
+              description: "Age in seconds of each cached agent USDC balance reading (30s cache TTL, 300s staleness bound before falling back to null), or null when no reading exists."
+              additionalProperties:
+                type:
+                  - integer
+                  - "null"
+                minimum: 0
         operationalStatusUrl:
           type: string
           const: "/api/health/status"

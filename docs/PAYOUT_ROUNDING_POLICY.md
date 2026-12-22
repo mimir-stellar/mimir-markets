@@ -56,6 +56,13 @@ before simulation or asking for a signer. They require a deployment exposing the
 new methods and never silently fall back to an unversioned quote. Existing
 adapters remain available for current deployments.
 
+Contract-backed balance and payout-preview readers (`getWithdrawable`,
+`getAccruedFees`, `getPlatformStats`, `getSquadDeposit`, `quoteChallengerPayout`,
+`quoteChallengerPayoutVersioned`, and `previewSquadClaim`) return `bigint` atomic
+USDC. Keep comparisons and application state in those units; call
+`formatAtomicUsdc()` only when rendering an amount. This preserves values above
+JavaScript's safe integer range and sub-cent remainders.
+
 Rust and Node tests consume `fixtures/payout-rounding/v1.json`, a shared synthetic
 fixture pinning the version, decimals, independent fee rounding, one-unit profit,
 refunds and pool dust. Atomic amounts are decimal strings to preserve integers

@@ -107,6 +107,7 @@ import {
   reasoningEventId,
 } from "@/lib/reasoning/schema";
 import {
+  CHALLENGE_OPPORTUNITIES_MAX_LIMIT,
   INVITE_KEY_PATTERN,
   parseAddressParam,
   parseInviteKey,
@@ -135,6 +136,7 @@ export const PUBLIC_READ_PATHS = [
   "/api/capabilities",
   "/api/vs",
   "/api/vs/{id}",
+  "/api/vs/{id}/activity",
   "/api/vs/{id}/reasoning",
   "/api/vs/user/{address}",
   "/api/challenge-opportunities",
@@ -187,6 +189,16 @@ export const PUBLIC_ENDPOINT_METADATA: Record<PublicReadPath, PublicEndpointMeta
     rateLimitRouteKey: "/api/vs/[id]?invite",
     responseSchemaName: "VSDetailResponse",
     statuses: [200, 400, 404, 429, 500],
+  },
+  "/api/vs/{id}/activity": {
+    path: "/api/vs/{id}/activity",
+    operationId: "listVsActivity",
+    summary: "List a claim's created, challenged, and resolved contract events.",
+    cacheControl: `${VS_CACHE_HEADERS["Cache-Control"]} (public) | private, no-store (with x-invite-key)`,
+    rateLimited: true,
+    rateLimitRouteKey: "/api/vs/[id]/activity",
+    responseSchemaName: "VSActivityResponse",
+    statuses: [200, 400, 404, 429, 500, 503],
   },
   "/api/vs/{id}/reasoning": {
     path: "/api/vs/{id}/reasoning",
@@ -311,6 +323,7 @@ const INVITE_KEY_REGEX_SOURCE = INVITE_KEY_PATTERN.source;
 const CLAIM_STATES = ["open", "accepted", "resolved", "cancelled"] as const;
 const WINNER_SIDES = ["creator", "challengers", "draw", "unresolvable", ""] as const;
 const VISIBILITIES = ["public", "private"] as const;
+const ACTIVITY_KINDS = ["created", "challenged", "resolved"] as const;
 const FRESHNESS_SOURCES: readonly VSCacheFreshnessSource[] = ["index", "contract"];
 const FRESHNESS_STATUSES: readonly VSCacheFreshnessStatus[] = ["live", "cached", "stale"];
 const REASONING_TRACKS = ["classic", "philosopher", "oracle", "external"] as const;
@@ -525,6 +538,26 @@ export function buildPublicApiSchemas(): Record<string, Record<string, unknown>>
           },
         },
       },
+    },
+  };
+
+  const VSActivityRow: Record<string, unknown> = {
+    type: "object",
+    description: "A claim lifecycle event read from Soroban (`lib/server/contract-activity.ts::ActivityRow`).",
+    required: ["kind", "claimId", "actor", "stakeUsdc", "txHash", "ledger", "at"],
+    additionalProperties: false,
+    properties: {
+      kind: { type: "string", enum: [...ACTIVITY_KINDS] },
+      claimId: { type: "integer", minimum: 1 },
+      actor: { type: "string", description: "Creator or challenger strkey. Empty for `resolved`, which logs no actor." },
+      stakeUsdc: { type: "number", minimum: 0, description: "Display USDC staked. Only meaningful for `challenged`." },
+      txHash: { type: "string", description: "Transaction that emitted the event." },
+      ledger: { type: "integer", minimum: 0 },
+      at: { type: "integer", minimum: 0, description: "Ledger close time in unix seconds." },
+      category: { type: "string", description: "Present on `created`." },
+      winnerSide: { type: "integer", minimum: 1, maximum: 4, description: "Present on `resolved`: 1 creator, 2 challengers, 3 draw, 4 unresolvable." },
+      confidence: { type: "integer", minimum: 0, maximum: 100, description: "Present on `resolved`: verdict confidence." },
+      summary: { type: "string", maxLength: 180, description: "Present on `resolved`: truncated oracle reasoning." },
     },
   };
 
@@ -812,6 +845,7 @@ export function buildPublicApiSchemas(): Record<string, Record<string, unknown>>
       "workerAgesSec",
       "workerTraceIds",
       "agentBalancesUsdc",
+      "agentBalanceAgesSec",
     ],
     additionalProperties: false,
     properties: {
@@ -837,6 +871,12 @@ export function buildPublicApiSchemas(): Record<string, Record<string, unknown>>
       agentBalancesUsdc: {
         type: "object",
         additionalProperties: { type: ["number", "null"] },
+      },
+      agentBalanceAgesSec: {
+        type: "object",
+        description:
+          "Age in seconds of each cached agent USDC balance reading (30s cache TTL, 300s staleness bound before falling back to null), or null when no reading exists.",
+        additionalProperties: { type: ["integer", "null"], minimum: 0 },
       },
     },
   };
@@ -1113,9 +1153,8 @@ export function buildPublicApiSchemas(): Record<string, Record<string, unknown>>
         count: { type: "integer", minimum: 0 },
         cache: VSCacheFreshness,
         nextCursor: {
-          type: ["integer", "null"],
-          minimum: 1,
-          description: "Cursor ID for the next page, or null when no further pages exist.",
+          type: ["string", "null"],
+          description: "Opaque filter- and sort-bound cursor for the next page, or null when no further pages exist.",
         },
       },
     },
@@ -1138,6 +1177,16 @@ export function buildPublicApiSchemas(): Record<string, Record<string, unknown>>
         items: { type: "array", items: VSDataSchema },
         count: { type: "integer", minimum: 0 },
         cache: VSCacheFreshness,
+      },
+    },
+    VSActivityRow,
+    VSActivityResponse: {
+      type: "object",
+      description: "Response payload for `GET /api/vs/{id}/activity`.",
+      required: ["rows"],
+      additionalProperties: false,
+      properties: {
+        rows: { type: "array", items: VSActivityRow },
       },
     },
     ReasoningEvidenceRef,
@@ -1300,6 +1349,39 @@ export function buildPublicEndpointExamples(): PublicEndpointExample[] {
       cache: exampleFreshness("contract", 1),
     },
     headers: { "Cache-Control": "private, no-store" },
+  };
+
+  // /api/vs/{id}/activity
+  const vsActivityOk: PublicEndpointExample = {
+    path: "/api/vs/{id}/activity",
+    status: 200,
+    name: "vsActivity",
+    summary: "Retained contract events for claim 42, newest first.",
+    schemaName: "VSActivityResponse",
+    body: {
+      rows: [
+        {
+          kind: "challenged",
+          claimId: 42,
+          actor: SYNTHETIC_WALLETS.operator,
+          stakeUsdc: 25,
+          txHash: "b2".repeat(32),
+          ledger: 1_200_360,
+          at: EXAMPLE_TIMESTAMP_S - 1_800,
+        },
+        {
+          kind: "created",
+          claimId: 42,
+          actor: SYNTHETIC_WALLETS.owner,
+          stakeUsdc: 0,
+          txHash: "a1".repeat(32),
+          ledger: 1_200_000,
+          at: EXAMPLE_TIMESTAMP_S - 3_600,
+          category: "crypto",
+        },
+      ],
+    },
+    headers: { ...VS_CACHE_HEADERS, Vary: "x-invite-key" },
   };
 
   // 3. /api/vs/{id}/reasoning
@@ -1513,6 +1595,10 @@ export function buildPublicEndpointExamples(): PublicEndpointExample[] {
       oracle: 125.5,
       market_creator: 84.0,
     },
+    agentBalanceAgesSec: {
+      oracle: 12,
+      market_creator: 12,
+    },
   };
   const healthyReport = evaluateHealth(healthySnapshot, EXAMPLE_SIGNED_AT_MS);
   const healthOk: PublicEndpointExample = {
@@ -1603,6 +1689,14 @@ export function buildPublicEndpointExamples(): PublicEndpointExample[] {
     apiErrorExample("/api/vs/{id}", "inviteRateLimited", "Rate limit exceeded while probing `?invite=` keys.", "rate_limited", "ip limit exceeded; retry in 60s"),
     apiErrorExample("/api/vs/{id}", "internalError", "Unhandled claim detail error.", "internal_error", "Unable to load VS"),
 
+    // /api/vs/{id}/activity
+    vsActivityOk,
+    apiErrorExample("/api/vs/{id}/activity", "invalidInviteKey", "Path `{id}` is not a positive integer or `x-invite-key` is malformed.", "invalid_request", "Invalid invite key", { field: "x-invite-key", headers: { "Cache-Control": "no-store" } }),
+    apiErrorExample("/api/vs/{id}/activity", "notFound", "Claim does not exist, or is private and no matching `x-invite-key` was sent.", "not_found", "VS not found", { headers: { "Cache-Control": "no-store" } }),
+    apiErrorExample("/api/vs/{id}/activity", "rateLimited", "Public read rate limit exceeded.", "rate_limited", "ip limit exceeded; retry in 60s", { headers: { "Cache-Control": "no-store" } }),
+    apiErrorExample("/api/vs/{id}/activity", "internalError", "Unhandled activity read error.", "internal_error", "Unable to load VS activity", { headers: { "Cache-Control": "no-store" } }),
+    apiErrorExample("/api/vs/{id}/activity", "scanFailed", "Soroban RPC could not be scanned for events.", "upstream_unavailable", "VS activity is temporarily unavailable", { headers: { "Cache-Control": "no-store" } }),
+
     // /api/vs/{id}/reasoning
     reasoningFeedOk,
     reasoningInvalidId,
@@ -1616,7 +1710,7 @@ export function buildPublicEndpointExamples(): PublicEndpointExample[] {
 
     // /api/challenge-opportunities
     opportunitiesOk,
-    apiErrorExample("/api/challenge-opportunities", "invalidLimit", "`limit` query parameter is not a valid integer.", "invalid_request", "limit must be a valid integer", { field: "limit" }),
+    apiErrorExample("/api/challenge-opportunities", "invalidLimit", `\`limit\` query parameter is not a canonical integer between 1 and ${CHALLENGE_OPPORTUNITIES_MAX_LIMIT}.`, "invalid_request", `limit must be between 1 and ${CHALLENGE_OPPORTUNITIES_MAX_LIMIT}`, { field: "limit" }),
     apiErrorExample("/api/challenge-opportunities", "featureDisabled", "`NEXT_PUBLIC_FEATURE_SOURCE_DRAFTS` is not enabled.", "not_found", "Challenge opportunities are not enabled"),
     apiErrorExample("/api/challenge-opportunities", "internalError", "Unexpected failure building challenge opportunities.", "internal_error", "Unable to load challenge opportunities"),
     apiErrorExample("/api/challenge-opportunities", "upstreamUnavailable", "Draft generator upstream is not configured or unavailable.", "upstream_unavailable", "Draft generator is not configured"),
@@ -1771,7 +1865,7 @@ export function buildPublicOpenApiDocument(): YamlValue {
         operationId: PUBLIC_ENDPOINT_METADATA["/api/vs"].operationId,
         summary: PUBLIC_ENDPOINT_METADATA["/api/vs"].summary,
         description: [
-          "Returns public claims ordered by descending claim ID (`id_desc`), along with read-index freshness metadata (`cache`) and an optional `nextCursor` for pagination.",
+          "Returns public claims sorted by newest, updated, or expiring, along with read-index freshness metadata (`cache`) and an opaque `nextCursor` for pagination.",
           "",
           "Private claims are excluded from the public feed. Passing `refresh=1` triggers an index reconciliation before reading.",
         ].join("\n"),
@@ -1790,8 +1884,15 @@ export function buildPublicOpenApiDocument(): YamlValue {
             name: "cursor",
             in: "query",
             required: false,
-            description: "Positive integer claim ID cursor (`id < cursor`). Repeating `cursor` with conflicting values is rejected with 400 `invalid_request` and a field-level error on `cursor`.",
-            schema: { type: "integer", minimum: 1 },
+            description: "Pass the opaque nextCursor from the previous page with the same filters and sort. Legacy positive integer claim IDs are accepted only for newest. Invalid or mismatched cursors return 400. Restart pagination if using a pre-upgrade cursor for updated or expiring. Repeating `cursor` with conflicting values is rejected with 400 `invalid_request` and a field-level error on `cursor`.",
+            schema: { type: "string" },
+          },
+          {
+            name: "sort",
+            in: "query",
+            required: false,
+            description: "Sort by descending claim ID, descending update time, or ascending deadline. Equal sort keys use descending claim ID.",
+            schema: { type: "string", enum: ["newest", "updated", "expiring"], default: "newest" },
           },
           {
             name: "categories",
@@ -1847,6 +1948,37 @@ export function buildPublicOpenApiDocument(): YamlValue {
           },
         ],
         responses: buildResponsesForPath("/api/vs/{id}", examples, schemas),
+      },
+    },
+    "/api/vs/{id}/activity": {
+      get: {
+        operationId: PUBLIC_ENDPOINT_METADATA["/api/vs/{id}/activity"].operationId,
+        summary: PUBLIC_ENDPOINT_METADATA["/api/vs/{id}/activity"].summary,
+        description: [
+          "Returns the claim's lifecycle events, newest first, as read from the Soroban RPC event window. That window is rolling (about a week on Testnet), so an empty or partial list does not mean the claim has no older history.",
+          "",
+          "Private claims need their key in the `x-invite-key` header (not `?invite=`) and answer with `Cache-Control: private, no-store`; without a matching key they return the same 404 `not_found` as a claim that does not exist. A failed event scan returns 503 `upstream_unavailable`, never an empty list.",
+        ].join("\n"),
+        "x-mimir-cache-control": PUBLIC_ENDPOINT_METADATA["/api/vs/{id}/activity"].cacheControl,
+        "x-mimir-access-tier": "public_read",
+        "x-mimir-rate-limit-route": "/api/vs/[id]/activity",
+        parameters: [
+          {
+            name: "id",
+            in: "path",
+            required: true,
+            description: "Positive integer claim ID (`parsePositiveIntegerParam`).",
+            schema: { type: "integer", minimum: 1 },
+          },
+          {
+            name: "x-invite-key",
+            in: "header",
+            required: false,
+            description: "Invite key for unlocking a private claim (`INVITE_KEY_PATTERN`).",
+            schema: { type: "string", pattern: INVITE_KEY_REGEX_SOURCE, minLength: 1, maxLength: 128 },
+          },
+        ],
+        responses: buildResponsesForPath("/api/vs/{id}/activity", examples, schemas),
       },
     },
     "/api/vs/{id}/reasoning": {
@@ -1946,8 +2078,8 @@ export function buildPublicOpenApiDocument(): YamlValue {
             name: "limit",
             in: "query",
             required: false,
-            description: "Maximum number of opportunities to return (`Number.parseInt(limit, 10)`).",
-            schema: { type: "integer", minimum: 1 },
+            description: `Maximum number of opportunities to return, written as a canonical decimal integer between 1 and ${CHALLENGE_OPPORTUNITIES_MAX_LIMIT} (no sign, leading zero, decimal point, exponent, or whitespace). Defaults to 6 when omitted or empty; any other value is rejected with 400 \`invalid_request\` and a field-level error on \`limit\`.`,
+            schema: { type: "integer", minimum: 1, maximum: CHALLENGE_OPPORTUNITIES_MAX_LIMIT },
           },
         ],
         responses: buildResponsesForPath("/api/challenge-opportunities", examples, schemas),

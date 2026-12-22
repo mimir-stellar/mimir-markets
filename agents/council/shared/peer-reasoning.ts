@@ -1177,7 +1177,13 @@ export interface BuyPeerReasoningArgs {
   claimId: number;
   baseUrl: string;
   readsPerPersona: number;
-  capUsdc: number;
+  /**
+   * Spend cap for this pass in display USDC. Kept for existing callers;
+   * prefer `capUnits`, which wins when both are given.
+   */
+  capUsdc?: number;
+  /** Spend cap for this pass in atomic USDC (7 decimals). */
+  capUnits?: bigint;
   delayMs: number;
   policyRevision?: string;
   /**
@@ -1280,8 +1286,17 @@ export async function buyPeerReasoningDetailed(
   };
 }
 
+function passCapUnits(args: BuyPeerReasoningArgs): bigint {
+  if (args.capUnits !== undefined) {
+    if (args.capUnits < 0n) throw new RangeError("capUnits must not be negative");
+    return args.capUnits;
+  }
+  if (args.capUsdc !== undefined) return usdcToUnits(args.capUsdc);
+  throw new TypeError("buyPeerReasoning needs capUnits or capUsdc");
+}
+
 async function runPeerReasoningPass(args: BuyPeerReasoningArgs): Promise<PeerReasoningPass> {
-  const capUnits = usdcToUnits(args.capUsdc);
+  const capUnits = passCapUnits(args);
   const empty: PeerReasoningPass = {
     outcomes: [],
     outages: [],
@@ -1289,7 +1304,7 @@ async function runPeerReasoningPass(args: BuyPeerReasoningArgs): Promise<PeerRea
     remainingUnits: capUnits,
     totalPaidUnits: 0n,
   };
-  if (args.readsPerPersona <= 0) return empty;
+  if (args.readsPerPersona <= 0 || capUnits <= 0n) return empty;
 
   const statementDigest =
     args.statementDigest ?? (args.claim ? claimStatementDigest(args.claim) : undefined);
@@ -1399,6 +1414,12 @@ async function runPeerReasoningPass(args: BuyPeerReasoningArgs): Promise<PeerRea
         });
       }
       const result = await fetchPromise;
+      // A settled payment is spent whether or not the read is accepted below,
+      // so it counts against the budget before any validation can skip it.
+      if (result.payment) {
+        remainingUnits -= result.payment.priceUnits;
+        totalPaidUnits += result.payment.priceUnits;
+      }
       if (!result.response.ok) {
         const status = result.response.status;
         reportOutage({
@@ -1488,11 +1509,6 @@ async function runPeerReasoningPass(args: BuyPeerReasoningArgs): Promise<PeerRea
       };
 
       reads.push(readEntry);
-
-      if (result.payment) {
-        remainingUnits -= result.payment.priceUnits;
-        totalPaidUnits += result.payment.priceUnits;
-      }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       reportOutage({

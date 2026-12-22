@@ -326,30 +326,34 @@ const EMPTY_MARKET: RevenueSummary["market"] = {
  * totals resume on top of these figures instead of restarting at zero. Left
  * unset for the Stellar migration — the counter starts fresh on testnet USDC.
  */
-function positiveEnvNumber(key: string): number {
-  const n = Number(process.env[key] ?? 0);
-  return Number.isFinite(n) && n > 0 ? n : 0;
-}
-
-export function baselineCalls(): number {
-  return Math.floor(positiveEnvNumber("PAYMENTS_BASELINE_CALLS"));
+export function baselineCalls(
+  env: Record<string, string | undefined> = process.env,
+): number {
+  const raw = env.PAYMENTS_BASELINE_CALLS?.trim();
+  if (!raw) return 0;
+  if (!/^(0|[1-9]\d*)$/.test(raw)) {
+    throw new Error(`Invalid PAYMENTS_BASELINE_CALLS value: ${JSON.stringify(raw)}`);
+  }
+  const parsed = Number(raw);
+  if (!Number.isSafeInteger(parsed)) {
+    throw new Error(`Invalid PAYMENTS_BASELINE_CALLS value: ${JSON.stringify(raw)}`);
+  }
+  return parsed;
 }
 
 /**
  * Exact integer baseline in 7-decimal atomic USDC, parsed without floating-point
- * arithmetic. Returns `0n` when unset, zero, negative, or malformed.
+ * arithmetic. Returns `0n` when unset or empty; malformed values are rejected.
  */
 export function baselineAtomic(
   env: Record<string, string | undefined> = process.env,
 ): bigint {
   const raw = env.PAYMENTS_BASELINE_USDC?.trim();
   if (!raw) return 0n;
-  try {
-    const parsed = parseUsdcAtomic(raw);
-    return parsed > 0n ? parsed : 0n;
-  } catch {
-    return 0n;
+  if (!/^(0|[1-9]\d*)(?:\.\d{1,7})?$/.test(raw)) {
+    throw new Error(`Invalid PAYMENTS_BASELINE_USDC value: ${JSON.stringify(raw)}`);
   }
+  return parseUsdcAtomic(raw);
 }
 
 export function baselineUsdc(): number {
