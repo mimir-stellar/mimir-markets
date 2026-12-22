@@ -4,9 +4,12 @@ import path from "node:path";
 import test from "node:test";
 
 import {
+  AGENT_BALANCE_CACHE_TTL_MS,
+  AGENT_BALANCE_MAX_AGE_MS,
   DEFAULT_THRESHOLDS,
   MIN_SAMPLES,
   MONITORED_WORKERS,
+  createAgentBalanceCache,
   decodeHeartbeat,
   encodeHeartbeat,
   evaluateHealth,
@@ -340,6 +343,117 @@ test("agent balance escalates warn then critical", () => {
 });
 
 test("agent balance metrics are included in the report", () => {
-  const report = evaluateHealth(healthy({ agentBalancesUsdc: { oracle: 5.5 } }), NOW);
+  const report = evaluateHealth(
+    healthy({ agentBalancesUsdc: { oracle: 5.5 }, agentBalanceAgesSec: { oracle: 12 } }),
+    NOW,
+  );
   assert.equal(report.measurements.agentBalancesUsdc.oracle, 5.5);
+  assert.equal(report.measurements.agentBalanceAgesSec.oracle, 12);
+});
+
+test("agentBalanceAgesSec defaults to empty object when omitted for backwards compatibility", () => {
+  const report = evaluateHealth(healthy(), NOW);
+  assert.deepEqual(report.measurements.agentBalanceAgesSec, {});
+});
+
+// ── Agent balance cache ───────────────────────────────────────────────────────
+
+test("agent balance cache serves fresh hits without re-fetching and tracks ageSec", async () => {
+  const cache = createAgentBalanceCache({ ttlMs: 30_000, maxAgeMs: 300_000 });
+  let calls = 0;
+  const fetcher = async () => {
+    calls += 1;
+    return 42.5;
+  };
+
+  const first = await cache.get("oracle:GABC", fetcher, NOW);
+  assert.deepEqual(first, { balance: 42.5, ageSec: 0 });
+  assert.equal(calls, 1);
+
+  const second = await cache.get("oracle:GABC", fetcher, NOW + 15_000);
+  assert.deepEqual(second, { balance: 42.5, ageSec: 15 });
+  assert.equal(calls, 1);
+
+  // At or past ttlMs, the cache refreshes and resets ageSec to 0.
+  const third = await cache.get("oracle:GABC", async () => {
+    calls += 1;
+    return 40;
+  }, NOW + 30_000);
+  assert.deepEqual(third, { balance: 40, ageSec: 0 });
+  assert.equal(calls, 2);
+});
+
+test("agent balance cache deduplicates concurrent in-flight fetches", async () => {
+  const cache = createAgentBalanceCache({ ttlMs: 30_000, maxAgeMs: 300_000 });
+  let calls = 0;
+  let resolveFetch!: (value: number) => void;
+  const fetcher = () => {
+    calls += 1;
+    return new Promise<number>((resolve) => {
+      resolveFetch = resolve;
+    });
+  };
+
+  const p1 = cache.get("oracle:GABC", fetcher, NOW);
+  const p2 = cache.get("oracle:GABC", fetcher, NOW);
+  resolveFetch(99);
+  const [r1, r2] = await Promise.all([p1, p2]);
+
+  assert.equal(calls, 1);
+  assert.deepEqual(r1, { balance: 99, ageSec: 0 });
+  assert.deepEqual(r2, { balance: 99, ageSec: 0 });
+});
+
+test("agent balance cache serves stale value within maxAgeMs on refresh failure, then falls back to null", async () => {
+  const cache = createAgentBalanceCache({
+    ttlMs: AGENT_BALANCE_CACHE_TTL_MS,
+    maxAgeMs: AGENT_BALANCE_MAX_AGE_MS,
+  });
+
+  const initial = await cache.get("oracle:GABC", async () => 25, NOW);
+  assert.deepEqual(initial, { balance: 25, ageSec: 0 });
+
+  const failingFetcher = async () => {
+    throw new Error("horizon timeout");
+  };
+
+  // Past TTL (30s) but within maxAgeMs (300s): stale value is served with visible age.
+  const stale = await cache.get("oracle:GABC", failingFetcher, NOW + 120_000);
+  assert.deepEqual(stale, { balance: 25, ageSec: 120 });
+
+  // At exact maxAgeMs boundary: still within bound.
+  const atBound = await cache.get("oracle:GABC", failingFetcher, NOW + AGENT_BALANCE_MAX_AGE_MS);
+  assert.deepEqual(atBound, { balance: 25, ageSec: 300 });
+
+  // Beyond maxAgeMs: falls back to null while keeping ageSec visible.
+  const expired = await cache.get(
+    "oracle:GABC",
+    failingFetcher,
+    NOW + AGENT_BALANCE_MAX_AGE_MS + 1_000,
+  );
+  assert.deepEqual(expired, { balance: null, ageSec: 301 });
+
+  // Feeding the expired result into evaluateHealth raises critical alarm and keeps age visible.
+  const report = evaluateHealth(
+    healthy({
+      agentBalancesUsdc: { oracle: expired.balance },
+      agentBalanceAgesSec: { oracle: expired.ageSec },
+    }),
+    NOW,
+  );
+  assert.equal(report.status, "critical");
+  assert.deepEqual(report.alarms.map((a) => a.id), ["agent.oracle.untrusted"]);
+  assert.equal(report.measurements.agentBalanceAgesSec.oracle, 301);
+});
+
+test("agent balance cache returns null balance and null age when initial fetch fails", async () => {
+  const cache = createAgentBalanceCache();
+  const result = await cache.get(
+    "oracle:GABC",
+    async () => {
+      throw new Error("horizon unreachable");
+    },
+    NOW,
+  );
+  assert.deepEqual(result, { balance: null, ageSec: null });
 });

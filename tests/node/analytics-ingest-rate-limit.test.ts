@@ -36,7 +36,7 @@ function denied(): Promise<RateLimitDecision> {
   return Promise.resolve({ allowed: false, exceeded: "ip", retryAfterSeconds: 55, remaining: 0 });
 }
 
-type ConsumeFn = (keys: RateLimitKeys, rules: LimitRule[], now?: number) => Promise<RateLimitDecision>;
+type ConsumeFn = (keys: RateLimitKeys, rules?: LimitRule[], now?: number) => Promise<RateLimitDecision>;
 
 function makeRequest(
   body: string | object,
@@ -75,12 +75,12 @@ test("ANALYTICS_INGEST_RULES ip limit is generous enough for normal browsing", (
 // ── rate limiting ─────────────────────────────────────────────────────────────
 
 test("ingest calls consumeFn with the ip and route keys", async () => {
-  let capturedKeys: RateLimitKeys | null = null;
-  let capturedRules: LimitRule[] | null = null;
+  let capturedKeys = null as RateLimitKeys | null;
+  let capturedRules = null as LimitRule[] | null;
 
   const trackingConsume: ConsumeFn = (keys, rules) => {
     capturedKeys = keys;
-    capturedRules = rules;
+    capturedRules = rules ?? null;
     return allowed();
   };
 
@@ -163,7 +163,7 @@ test("opt-out (Sec-GPC) skips rate limiting entirely", async () => {
 });
 
 test("rate limit passes through requests with no IP header (ip key is undefined)", async () => {
-  let capturedKeys: RateLimitKeys | null = null;
+  let capturedKeys = null as RateLimitKeys | null;
   const trackingConsume: ConsumeFn = (keys) => { capturedKeys = keys; return allowed(); };
 
   // No x-forwarded-for / x-real-ip / platform headers → ip is undefined
@@ -213,15 +213,12 @@ test("ingest accepts a body at exactly the byte cap (boundary — no Content-Len
   const envelope = { source_surface: "explorer" };
   const prefix = JSON.stringify({ event: "market_viewed", envelope, properties: { pad: "" } });
   // The pad value needs to bring the total to exactly MAX_EVENT_PAYLOAD_BYTES.
-  const overhead = Buffer.byteLength(prefix, "utf8") - 2; // -2 for the empty quotes
+  const overhead = Buffer.byteLength(prefix, "utf8"); // the pad's quotes stay in the final body
   const pad = "a".repeat(Math.max(0, MAX_EVENT_PAYLOAD_BYTES - overhead));
   const atCapBody = JSON.stringify({ event: "market_viewed", envelope, properties: { pad } });
 
-  // Confirm our construction actually lands at or under the cap.
-  assert.ok(
-    Buffer.byteLength(atCapBody, "utf8") <= MAX_EVENT_PAYLOAD_BYTES,
-    `test body is ${Buffer.byteLength(atCapBody, "utf8")} bytes, expected <= ${MAX_EVENT_PAYLOAD_BYTES}`,
-  );
+  // Confirm our construction lands exactly on the cap.
+  assert.equal(Buffer.byteLength(atCapBody, "utf8"), MAX_EVENT_PAYLOAD_BYTES);
 
   const req = new Request("http://localhost/api/analytics/event", {
     method: "POST",
@@ -300,4 +297,32 @@ test("Content-Length fast-reject still fires before the rate-limit-allowed body 
   const response = await ingest(req, mockCapture as any, () => allowed());
   assert.equal(response.status, 204);
   assert.equal(captured, false, "oversized Content-Length must still be rejected after rate-limit passes");
+});
+
+test("an endless chunked body is cancelled once it passes the cap, without buffering it", async () => {
+  const chunk = new Uint8Array(1024).fill(0x61);
+  let pulls = 0;
+  let cancelled = false;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      pulls += 1;
+      controller.enqueue(chunk);
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const req = new Request("http://localhost/api/analytics/event", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: stream,
+    duplex: "half",
+  } as RequestInit);
+  let captured = false;
+  const capture = async () => { captured = true; return { sent: true }; };
+  const res = await ingest(req, capture as never, allowed);
+  assert.equal(res.status, 204);
+  assert.equal(captured, false);
+  assert.equal(cancelled, true, "the stream is cancelled at the cap");
+  assert.ok(pulls <= Math.ceil(MAX_EVENT_PAYLOAD_BYTES / chunk.byteLength) + 2, `read ${pulls} chunks`);
 });

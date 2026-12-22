@@ -15,7 +15,12 @@
 import { NextResponse } from "next/server";
 
 import { getSettlementBacklog, getSyncMeta, isDbConfigured } from "@/lib/db";
-import { evaluateHealth, healthHttpStatus, type HealthSnapshot } from "@/lib/ops/health";
+import {
+  createAgentBalanceCache,
+  evaluateHealth,
+  healthHttpStatus,
+  type HealthSnapshot,
+} from "@/lib/ops/health";
 import { readFailureWindow, readWorkerBeats } from "@/lib/ops/heartbeat";
 import { readAgentBalances } from "@/lib/agent-wallets";
 import { isAccountAddress } from "@/lib/stellar";
@@ -23,6 +28,13 @@ import { isAccountAddress } from "@/lib/stellar";
 export const dynamic = "force-dynamic";
 
 const EMPTY_WINDOW = { attempts: 0, failures: 0 } as const;
+
+/**
+ * Short-lived cache for agent USDC balance lookups so unauthenticated `/api/health`
+ * polls do not hit Horizon on every request. Uses default 30s TTL and 300s max age
+ * bound (falling back to `null` once older while keeping `agentBalanceAgesSec` visible).
+ */
+const agentBalanceCache = createAgentBalanceCache();
 
 export async function GET() {
   const nowMs = Date.now();
@@ -54,13 +66,18 @@ export async function GET() {
     readFailureWindow("sources", nowMs),
     Promise.all(
       agentRoles.map(async (role) => {
-        if (!role.pub || !isAccountAddress(role.pub)) return { name: role.name, balance: null };
-        try {
-          const bal = await readAgentBalances(role.pub);
-          return { name: role.name, balance: bal.usdc };
-        } catch {
-          return { name: role.name, balance: null };
+        if (!role.pub || !isAccountAddress(role.pub)) {
+          return { name: role.name, balance: null, ageSec: null };
         }
+        const cached = await agentBalanceCache.get(
+          `${role.name}:${role.pub}`,
+          async () => {
+            const bal = await readAgentBalances(role.pub!);
+            return bal.usdc;
+          },
+          nowMs,
+        );
+        return { name: role.name, balance: cached.balance, ageSec: cached.ageSec };
       })
     ),
   ]);
@@ -81,6 +98,7 @@ export async function GET() {
     facilitator,
     sources: sources ?? EMPTY_WINDOW,
     agentBalancesUsdc: Object.fromEntries(agentBalancesList.map((a) => [a.name, a.balance])),
+    agentBalanceAgesSec: Object.fromEntries(agentBalancesList.map((a) => [a.name, a.ageSec])),
   };
 
   const report = evaluateHealth(snapshot, nowMs);

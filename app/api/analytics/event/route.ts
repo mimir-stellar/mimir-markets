@@ -15,9 +15,9 @@
  *
  * Rate-limited per IP before the body is read, so a flood from one client cannot
  * exhaust server memory or PostHog quota. The byte cap applies regardless of
- * whether Content-Length is present: for chunked transfer-encoded bodies the
- * limit is enforced after req.text() resolves, keeping oversized payloads from
- * reaching the parse or capture step.
+ * whether Content-Length is present: the body stream is read incrementally and
+ * abandoned as soon as it passes MAX_EVENT_PAYLOAD_BYTES, so a chunked oversized
+ * body is never buffered in full or reaches the parse or capture step.
  */
 
 import { NextResponse, type NextRequest } from "next/server";
@@ -33,6 +33,32 @@ export const dynamic = "force-dynamic";
 /** Do Not Track / Global Privacy Control at the HTTP layer. */
 function serverSideOptOut(req: Request | NextRequest): boolean {
   return req.headers.get("dnt") === "1" || req.headers.get("sec-gpc") === "1";
+}
+
+/**
+ * Read at most `maxBytes` of the request body. Returns null (and cancels the
+ * stream) as soon as the body exceeds the cap, or when it cannot be read.
+ */
+async function readCappedBody(req: Request | NextRequest, maxBytes: number): Promise<string | null> {
+  const reader = req.body?.getReader();
+  if (!reader) return "";
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return null;
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return null;
+  }
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 export async function ingest(
@@ -66,19 +92,9 @@ export async function ingest(
   }
 
   // Body byte cap — covers both normal and chunked (transfer-encoding: chunked)
-  // requests where Content-Length is absent. req.text() reads the full stream;
-  // the Buffer.byteLength check below bounds the UTF-8 byte count regardless of
-  // how the body arrived.
-  let rawBody: string;
-  try {
-    rawBody = await req.text();
-  } catch {
-    return noContent;
-  }
-
-  if (Buffer.byteLength(rawBody, "utf8") > MAX_EVENT_PAYLOAD_BYTES) {
-    return noContent;
-  }
+  // requests where Content-Length is absent or wrong.
+  const rawBody = await readCappedBody(req, MAX_EVENT_PAYLOAD_BYTES);
+  if (rawBody === null) return noContent;
 
   let body: unknown;
   try {
