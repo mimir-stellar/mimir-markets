@@ -8,11 +8,30 @@ import { PerformanceChart } from "@/components/charts/PerformanceChart";
 import { AddressChip } from "@/components/ui/AddressChip";
 import { CsvDownloadButton } from "@/components/CsvDownloadButton";
 import { cumulativePnlPoints, isTimeWindow, windowSinceMs, type TimeWindow } from "@/lib/agents/performance";
+import { sanitizeErrorText } from "@/lib/ops/trace";
+import { parseAddressParam } from "@/lib/server/api-validation";
 import { buildProfile, paginateByCursor, PROFILE_PAGE_SIZE } from "@/lib/server/profile";
 import { unitsToUsdc } from "@/lib/usdc";
 import { shortenAddress } from "@/lib/constants";
 
 export const dynamic = "force-dynamic";
+
+const PROFILE_LOAD_FAILURE_MESSAGE = "Could not load this profile right now. Please try again.";
+
+async function loadProfileOrThrow(address: string, window: TimeWindow) {
+  try {
+    const profile = await buildProfile(address, window);
+    if (!profile) {
+      throw new Error("Profile loader returned no data.");
+    }
+    return profile;
+  } catch (error) {
+    console.error(
+      `[profile] Failed to load profile for ${sanitizeErrorText(address)}: ${sanitizeErrorText(error)}`,
+    );
+    throw new Error(PROFILE_LOAD_FAILURE_MESSAGE);
+  }
+}
 
 export async function generateMetadata({ params }: { params: Promise<{ address: string }> }) {
   const { address } = await params;
@@ -42,8 +61,10 @@ export default async function ProfilePage({
     ? sp.cursor[0]
     : sp?.cursor;
 
-  const profile = await buildProfile(address, window).catch(() => null);
-  if (!profile) notFound();
+  const validAddress = parseAddressParam(address);
+  if (!validAddress) notFound();
+
+  const profile = await loadProfileOrThrow(validAddress, window);
 
   const { performance, results, ownedAgents, agent } = profile;
   const decided = performance.wins + performance.losses;

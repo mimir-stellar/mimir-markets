@@ -16,6 +16,7 @@ describe("parseCouncilConfig", () => {
       peerReadDelayMs: 15_000,
       peerReadCapUsdc: 0.003,
       llmThrottleMs: 8_000,
+      personaDeadlineMs: 120_000,
     });
   });
 
@@ -28,6 +29,7 @@ describe("parseCouncilConfig", () => {
       COUNCIL_PEER_READ_DELAY_MS: "750",
       COUNCIL_PEER_READ_CAP_USDC: "2.5",
       COUNCIL_LLM_THROTTLE_MS: "1000",
+      COUNCIL_PERSONA_DEADLINE_MS: "45000",
     });
     assert.equal(result.ok, true);
     if (!result.ok) throw new Error("unreachable");
@@ -39,6 +41,7 @@ describe("parseCouncilConfig", () => {
       peerReadDelayMs: 750,
       peerReadCapUsdc: 2.5,
       llmThrottleMs: 1_000,
+      personaDeadlineMs: 45_000,
     });
   });
 
@@ -65,6 +68,7 @@ describe("parseCouncilConfig", () => {
       COUNCIL_PEER_READ_DELAY_MS: "-5",
       COUNCIL_PEER_READ_CAP_USDC: "99999999",
       COUNCIL_LLM_THROTTLE_MS: "-1",
+      COUNCIL_PERSONA_DEADLINE_MS: "-500",
     });
     assert.equal(result.ok, false);
     if (result.ok) throw new Error("unreachable");
@@ -77,6 +81,7 @@ describe("parseCouncilConfig", () => {
       "COUNCIL_PEER_READ_DELAY_MS",
       "COUNCIL_PEER_READ_CAP_USDC",
       "COUNCIL_LLM_THROTTLE_MS",
+      "COUNCIL_PERSONA_DEADLINE_MS",
     ]) {
       assert.ok(message.includes(name), name);
     }

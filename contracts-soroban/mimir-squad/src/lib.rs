@@ -56,3 +56,5 @@ mod test_batch_read;
 mod test_entitlements;
 #[cfg(test)]
 mod test_instance_ttl;
+#[cfg(test)]
+mod test_reconciliation_fixture;

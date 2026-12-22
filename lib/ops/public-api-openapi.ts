@@ -202,9 +202,10 @@ export const PUBLIC_ENDPOINT_METADATA: Record<PublicReadPath, PublicEndpointMeta
     operationId: "listUserVs",
     summary: "List public VS claims where the Stellar address is creator or challenger.",
     cacheControl: VS_CACHE_HEADERS["Cache-Control"],
-    rateLimited: false,
+    rateLimited: true,
+    rateLimitRouteKey: "/api/vs/user/[address]",
     responseSchemaName: "VSUserFeedResponse",
-    statuses: [200, 400, 500],
+    statuses: [200, 400, 429, 500],
   },
   "/api/challenge-opportunities": {
     path: "/api/challenge-opportunities",
@@ -1610,6 +1611,7 @@ export function buildPublicEndpointExamples(): PublicEndpointExample[] {
     // /api/vs/user/{address}
     vsUserOk,
     apiErrorExample("/api/vs/user/{address}", "invalidAddress", "Path `{address}` is not a valid Stellar `G…` or `C…` strkey, or `refresh` is not `1`.", "invalid_request", "Invalid address", { field: "address" }),
+    apiErrorExample("/api/vs/user/{address}", "rateLimited", "Public read or forced-refresh (`?refresh=1`) rate limit exceeded.", "rate_limited", "ip limit exceeded; retry in 60s"),
     apiErrorExample("/api/vs/user/{address}", "internalError", "Unhandled user VS feed error.", "internal_error", "Unable to load user VS"),
 
     // /api/challenge-opportunities
@@ -1900,6 +1902,8 @@ export function buildPublicOpenApiDocument(): YamlValue {
           "`{address}` must be a valid case-sensitive Stellar `G…` account or `C…` contract strkey (`parseAddressParam`). Private claim text fields are sanitized to empty strings on public reads.",
         ].join("\n"),
         "x-mimir-cache-control": PUBLIC_ENDPOINT_METADATA["/api/vs/user/{address}"].cacheControl,
+        "x-mimir-access-tier": "public_read",
+        "x-mimir-rate-limit-route": "/api/vs/user/[address]",
         parameters: [
           {
             name: "address",
@@ -1912,7 +1916,7 @@ export function buildPublicOpenApiDocument(): YamlValue {
             name: "refresh",
             in: "query",
             required: false,
-            description: "Set to `\"1\"` to force hydration from the contract before returning.",
+            description: "Set to `\"1\"` to force hydration from the contract before returning. Subject to a stricter `public_read` rate-limit bucket than cached reads.",
             schema: { type: "string", enum: ["1"] },
           },
         ],

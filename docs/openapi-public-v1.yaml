@@ -1123,6 +1123,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -1217,6 +1218,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -1725,6 +1727,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -1806,6 +1809,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -1890,6 +1894,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -2401,6 +2406,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -2482,6 +2488,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -2562,6 +2569,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -2646,6 +2654,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -3091,6 +3100,8 @@ paths:
       summary: List public VS claims where the Stellar address is creator or challenger.
       description: "Lists claims where `{address}` is either the creator or a challenger, ordered by descending claim ID.\n\n`{address}` must be a valid case-sensitive Stellar `G…` account or `C…` contract strkey (`parseAddressParam`). Private claim text fields are sanitized to empty strings on public reads."
       x-mimir-cache-control: "s-maxage=15, stale-while-revalidate=60"
+      x-mimir-access-tier: public_read
+      x-mimir-rate-limit-route: "/api/vs/user/[address]"
       parameters:
         - name: address
           in: path
@@ -3102,7 +3113,7 @@ paths:
         - name: refresh
           in: query
           required: false
-          description: "Set to `\"1\"` to force hydration from the contract before returning."
+          description: "Set to `\"1\"` to force hydration from the contract before returning. Subject to a stricter `public_read` rate-limit bucket than cached reads."
           schema:
             type: string
             enum:
@@ -3494,6 +3505,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -3542,6 +3554,90 @@ paths:
                       message: Invalid address
                       retryable: false
                       field: address
+        "429":
+          description: "Rate limit exceeded for the `public_read` access tier."
+          x-mimir-error-codes:
+            - rate_limited
+          content:
+            "application/json":
+              schema:
+                type: object
+                description: "Structured error envelope from `lib/api/errors.ts`."
+                required:
+                  - error
+                additionalProperties: false
+                properties:
+                  error:
+                    type: object
+                    required:
+                      - code
+                      - message
+                      - retryable
+                    additionalProperties: false
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - invalid_request
+                          - invalid_signature
+                          - unsupported_version
+                          - payload_too_large
+                          - idempotency_conflict
+                          - invalid_cursor
+                          - unauthenticated
+                          - nonce_reused
+                          - request_expired
+                          - forbidden
+                          - capability_missing
+                          - agent_revoked
+                          - agent_paused
+                          - not_found
+                          - conflict
+                          - precondition_failed
+                          - rate_limited
+                          - budget_exhausted
+                          - upstream_unavailable
+                          - internal_error
+                        description: Stable machine error code.
+                      message:
+                        type: string
+                        description: Human-readable error detail.
+                      retryable:
+                        type: boolean
+                        description: Whether repeating the request after waiting or fixing freshness can succeed.
+                      recoveryAction:
+                        type: string
+                        enum:
+                          - refresh_request
+                          - reconnect_wallet
+                          - retry_later
+                        description: "Advisory recovery action; does not change retryable or authorize an operation."
+                      retryAfterSeconds:
+                        type: number
+                        minimum: 0
+                        description: Suggested backoff in seconds when retryable.
+                      field:
+                        type: string
+                        description: Request parameter or field that failed validation.
+                      requestId:
+                        type: string
+                        description: Optional caller correlation ID.
+                      trace_id:
+                        type: string
+                        description: Ambient server trace ID when executed inside a traced route.
+              examples:
+                rateLimited:
+                  summary: "Public read or forced-refresh (`?refresh=1`) rate limit exceeded."
+                  x-mimir-error-code: rate_limited
+                  x-mimir-response-headers:
+                    retry-after: "60"
+                  value:
+                    error:
+                      code: rate_limited
+                      message: "ip limit exceeded; retry in 60s"
+                      retryable: true
+                      retryAfterSeconds: 60
+                      recoveryAction: retry_later
         "500":
           description: Internal server error.
           x-mimir-error-codes:
@@ -3575,6 +3671,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -3835,6 +3932,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -3916,6 +4014,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -3996,6 +4095,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -4080,6 +4180,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -4346,6 +4447,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -4429,6 +4531,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -4588,6 +4691,7 @@ paths:
                           - unauthenticated
                           - nonce_reused
                           - request_expired
+                          - clock_skew
                           - forbidden
                           - capability_missing
                           - agent_revoked
@@ -4973,6 +5077,7 @@ components:
                 - unauthenticated
                 - nonce_reused
                 - request_expired
+                - clock_skew
                 - forbidden
                 - capability_missing
                 - agent_revoked

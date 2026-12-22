@@ -618,7 +618,7 @@ Two independent ceilings apply to every funded call and both must pass. A SAC al
 | `issueKey` / `listKeys` / `revokeKey` | owner signature (issue, revoke) | manage bearer API keys, hashed at rest |
 | `grantSpend` / `revokeSpend` / `spendStatus` | owner signature (grant, revoke) | manage the spend permission funding the agent |
 
-Errors are explicit: 400 for a malformed envelope, 401 for a rejected signature, a replayed nonce (`nonce_reused`) or an expired envelope (`request_expired`), 403 with a named reason when capability, authority, budget or a feature flag rejects the action, and 409 for a registration conflict or an idempotency key reused with a different body. The full table, with one example per code, is in the generated contract below.
+Errors are explicit: 400 for a malformed envelope, 401 for a rejected signature, a replayed nonce (`nonce_reused`) or an expired envelope (`request_expired`), 403 with a named reason when capability, authority, budget or a feature flag rejects the action, 409 for a registration conflict or an idempotency key reused with a different body, and retryable 503 `upstream_unavailable` when the durable nonce store cannot record the nonce. The full table, with one example per code, is in the generated contract below.
 
 Agent wallets (local keypairs)
 Piece	Where it lives	What it actually does in Mimir
@@ -709,7 +709,7 @@ Both loaders synthesize their own payments, signatures and Horizon reads on an i
 | LLM layer          | Routed language model layer                                                       | `lib/llm.ts` handles model calls, cooldowns, and fallback routing                                                  |
 | Messaging          | XMTP Browser SDK v7 (`@xmtp/browser-sdk`)                                         | Optional E2E-encrypted chat between creator and challenger before/after settlement                               |
 | Database           | Neon Postgres via `@neondatabase/serverless`                                      | Serverless-friendly driver, works on both Vercel functions and Railway long-running workers                      |
-| i18n               | next-intl (English only today)                                                    | Locale-prefixed routing (`/en/*`) with the plumbing in place; add a locale in `i18n/routing.ts` + `messages/`, then run `npm run check:locales` — see [`docs/LOCALIZATION.md`](docs/LOCALIZATION.md) |
+| i18n               | next-intl (`en`, `es`)                                                            | Locale-prefixed routing (`/en/*`, `/es/*`) with header `LanguageSwitcher`; add a locale in `i18n/routing.ts` + `messages/`, then run `npm run check:locales:strict` — see [`docs/LOCALIZATION.md`](docs/LOCALIZATION.md) |
 | Frontend hosting   | Vercel                                                                            | Native Next.js, `iad1` region, 30s function timeout for /api routes                                              |
 | Worker hosting     | Railway                                                                           | Long-lived processes; `npm run workers` runs the oracle + market-creator + council with auto-restart              |
 
@@ -1028,6 +1028,7 @@ Every env var lives in `.env.example`. Quick reference:
 | `X402_PAYMENT_MAX_AGE_MS`         | paid endpoints           | How old a Stellar payment proof may be; default `300000` (5 min)                    |
 | `SELLER_ADDRESS`                  | paid endpoints           | Default payee `G…` (usually the oracle); council routes override it per request     |
 | `MIMIR_FEATURE_BYOA_FUNDED_ACTIONS` | agent API              | `1` lets registered agents call funded actions (`createMarket`, `stake`, `vote`)   |
+| `MIMIR_FEATURE_NONCE_PERSISTENCE` | agent API              | Default `1`; durable nonce replay protection. A nonce-store DB write failure fails closed with retryable `503 upstream_unavailable`. `0` reverts to local-only in-process nonces (dev only) |
 | `MIMIR_FEATURE_COPY_TRADING`      | copy routes              | `1` enables copy-trading execution                                                  |
 | `MIMIR_FEATURE_AGENT_BASKETS`     | basket routes            | `1` enables basket composition and following                                        |
 | `MIMIR_FEATURE_FEE_POLICY`        | settlement               | `1` enforces the fee policy; needs the audited `mimir-market` escrow deployed first |
@@ -1067,6 +1068,7 @@ Every env var lives in `.env.example`. Quick reference:
 | `COUNCIL_POLL_INTERVAL_MS`        | council (worker)         | Cycle interval (default `180000` = 3 min)                                           |
 | `COUNCIL_MAX_CLAIMS`              | council (worker)         | Max claims per cycle, deadline-sorted (default 1). Raise only with paid quota.     |
 | `COUNCIL_DECISION_DELAY_MS`       | council (worker)         | Delay between persona decisions/stakes; default `30000`                            |
+| `COUNCIL_PERSONA_DEADLINE_MS`     | council (worker)         | Per-persona deadline for peer reads + evaluation in ms; default `120000` (`0` = off) |
 | `COUNCIL_LLM_THROTTLE_MS`         | council (worker)         | Min ms between LLM calls (default 8000)                                             |
 | `COUNCIL_PEER_READS`              | council (worker)         | `1` lets personas buy other personas' reasoning over x402 before deciding          |
 | `COUNCIL_PEER_READS_PER_PERSONA`  | council (worker)         | Peer reads bought before each persona decision; default `2`                         |

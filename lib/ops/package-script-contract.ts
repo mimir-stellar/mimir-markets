@@ -81,6 +81,11 @@ export const REVIEWED_PACKAGE_SCRIPTS: Readonly<Record<string, ReviewedScriptSpe
     category: "quality",
     supportsArgForwarding: true,
   },
+  "check:contract-modules": {
+    command: "node scripts/ci/check-contract-modules.mjs",
+    category: "contract",
+    supportsArgForwarding: true,
+  },
   "ci:changed-paths": {
     command: "node scripts/ci/changed-paths.mjs",
     category: "quality",
