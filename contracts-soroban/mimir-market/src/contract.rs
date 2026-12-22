@@ -273,10 +273,11 @@ impl MimirMarket {
     /// funds and mutates no claim state beyond ledger TTLs.
     ///
     /// Bounded: a `count` larger than `MAX_HISTORY_PAGE_SIZE` is refused with
-    /// `Error::HistoryPageTooLarge` before any storage read. Archived entries
-    /// inside the range are skipped without failing; the return value is the
-    /// number of entries whose TTL was actually bumped. Unknown claim ids
-    /// return `Error::ClaimNotFound`.
+    /// `Error::HistoryPageTooLarge` before any storage read, and `count = 0`
+    /// bumps nothing and returns `0`. `from_seq = 0` is treated as seq `1`.
+    /// Archived entries inside the range are skipped without failing; the
+    /// return value is the number of entries whose TTL was actually bumped.
+    /// Unknown claim ids return `Error::ClaimNotFound`.
     pub fn bump_claim_history(
         env: Env,
         claim_id: u64,

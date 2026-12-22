@@ -12,6 +12,8 @@
 
 extern crate std;
 
+use soroban_sdk::testutils::storage::Persistent as _;
+use soroban_sdk::testutils::Ledger;
 use soroban_sdk::Address;
 
 use crate::contract::MimirMarketClient;
@@ -374,8 +376,21 @@ fn history_read_cost_is_independent_of_roster_size() {
 /// TTL of a persistent history entry, or `None` when the entry is absent.
 fn entry_ttl(f: &Fixture, key: DataKey) -> Option<u32> {
     f.env.as_contract(&f.contract_id, || {
-        f.env.storage().persistent().get_ttl(&key)
+        if f.env.storage().persistent().has(&key) {
+            Some(f.env.storage().persistent().get_ttl(&key))
+        } else {
+            None
+        }
     })
+}
+
+/// Advance ledger sequence far enough for persistent entry TTLs to fall below
+/// `BUMP_THRESHOLD` (120_960) so `extend_ttl` actually extends them back to
+/// `BUMP_EXTEND` (518_400).
+fn advance_ledgers(f: &Fixture, ledgers: u32) {
+    f.env.ledger().with_mut(|li| {
+        li.sequence_number += ledgers;
+    });
 }
 
 #[test]
@@ -438,13 +453,13 @@ fn bump_claim_history_extends_ttl_and_returns_bumped_count() {
     let f = Fixture::new(500, 0);
     let (id, _, _) = claim_with_challengers(&f, 3); // seq 1..4
 
+    // Advance the ledger sequence past the bump threshold so extend_ttl fires.
+    advance_ledgers(&f, 400_000);
+
     let head_before = entry_ttl(&f, DataKey::ClaimHistoryHead(id)).unwrap();
     let entries_before: std::vec::Vec<u32> = (1..=4)
         .map(|seq| entry_ttl(&f, DataKey::ClaimHistoryEntry(id, seq)).unwrap())
         .collect();
-
-    // Advance the ledger so the bump has room to extend the TTL.
-    f.advance_by(100);
 
     let bumped = f.client().bump_claim_history(&id, &1, &4);
     assert_eq!(bumped, 4);
@@ -467,11 +482,13 @@ fn bump_claim_history_extends_ttl_and_returns_bumped_count() {
         );
     }
 
-    // A partial range only bumps the requested entries.
+    // A partial range only bumps the requested entries (and from_seq == 0 starts at 1).
+    advance_ledgers(&f, 400_000);
     let untouched_before = entry_ttl(&f, DataKey::ClaimHistoryEntry(id, 4)).unwrap();
-    f.advance_by(100);
-    let bumped = f.client().bump_claim_history(&id, &1, &2);
+    let bumped = f.client().bump_claim_history(&id, &0, &2);
     assert_eq!(bumped, 2);
+    assert!(entry_ttl(&f, DataKey::ClaimHistoryEntry(id, 1)).unwrap() > untouched_before);
+    assert!(entry_ttl(&f, DataKey::ClaimHistoryEntry(id, 2)).unwrap() > untouched_before);
     assert_eq!(
         entry_ttl(&f, DataKey::ClaimHistoryEntry(id, 4)),
         Some(untouched_before),
@@ -485,12 +502,12 @@ fn bump_claim_history_skips_archived_entries_without_failing() {
     let (id, _, _) = claim_with_challengers(&f, 4); // seq 1..5
     remove_key(&f, DataKey::ClaimHistoryEntry(id, 3));
 
+    advance_ledgers(&f, 400_000);
+
     let before_1 = entry_ttl(&f, DataKey::ClaimHistoryEntry(id, 1)).unwrap();
     let before_2 = entry_ttl(&f, DataKey::ClaimHistoryEntry(id, 2)).unwrap();
     let before_4 = entry_ttl(&f, DataKey::ClaimHistoryEntry(id, 4)).unwrap();
     let before_5 = entry_ttl(&f, DataKey::ClaimHistoryEntry(id, 5)).unwrap();
-
-    f.advance_by(100);
 
     // Range 1..=5 contains one archived entry: 4 present entries are bumped.
     let bumped = f.client().bump_claim_history(&id, &1, &5);
@@ -511,18 +528,30 @@ fn bump_claim_history_skips_archived_entries_without_failing() {
 }
 
 #[test]
+fn bump_claim_history_for_claim_without_head_returns_zero() {
+    let f = Fixture::new(500, 0);
+    let (id, _, _) = claim_with_challengers(&f, 1);
+    remove_key(&f, DataKey::ClaimHistoryHead(id));
+
+    assert_eq!(f.client().bump_claim_history(&id, &1, &5), 0);
+    assert_eq!(entry_ttl(&f, DataKey::ClaimHistoryHead(id)), None);
+}
+
+#[test]
 fn bump_claim_history_requires_no_auth_and_moves_no_funds() {
     let f = Fixture::new(500, 0);
     let (id, creator, challengers) = claim_with_challengers(&f, 2);
 
-    let token = f.token_client();
+    let token = f.token();
     let creator_before = token.balance(&creator);
     let challenger_before = token.balance(&challengers[0]);
     let contract_before = token.balance(&f.contract_id);
 
-    // No auth is mocked for this call: it must succeed without any signer.
+    // Clear mocked auths so this call must succeed with no signer at all.
+    f.env.mock_auths(&[]);
     let bumped = f.client().bump_claim_history(&id, &1, &3);
     assert_eq!(bumped, 3);
+    assert!(f.env.auths().is_empty());
 
     assert_eq!(token.balance(&creator), creator_before);
     assert_eq!(token.balance(&challengers[0]), challenger_before);

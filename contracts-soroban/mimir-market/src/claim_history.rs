@@ -168,8 +168,9 @@ pub fn get_page(
 /// entries starting at `from_seq`, returning the number of entries bumped.
 ///
 /// * Permissionless: requires no auth and moves no funds.
-/// * `count = 0` means `MAX_HISTORY_PAGE_SIZE`; `count > MAX_HISTORY_PAGE_SIZE`
-///   is refused with `Error::HistoryPageTooLarge` before any storage read.
+/// * `count > MAX_HISTORY_PAGE_SIZE` is refused with
+///   `Error::HistoryPageTooLarge` before any storage read.
+/// * `count = 0` bumps nothing and returns `Ok(0)` before any storage read.
 /// * `from_seq = 0` is treated as starting at seq 1.
 /// * An unknown claim id is `Error::ClaimNotFound`. A known claim with no
 ///   history head returns `Ok(0)`.
@@ -184,11 +185,9 @@ pub fn bump_history(
     if count > MAX_HISTORY_PAGE_SIZE {
         return Err(Error::HistoryPageTooLarge);
     }
-    let count = if count == 0 {
-        MAX_HISTORY_PAGE_SIZE
-    } else {
-        count
-    };
+    if count == 0 {
+        return Ok(0);
+    }
 
     let head = match storage::claim_history_head(env, claim_id) {
         Some(head) => head,
@@ -211,7 +210,10 @@ pub fn bump_history(
             bumped += 1;
         }
         visited += 1;
-        seq += 1;
+        match seq.checked_add(1) {
+            Some(next) => seq = next,
+            None => break,
+        }
     }
 
     Ok(bumped)
