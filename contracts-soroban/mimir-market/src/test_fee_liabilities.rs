@@ -13,6 +13,7 @@ extern crate std;
 
 use crate::test_common::{Fixture, USDC};
 use crate::types::{Error, FeeRecipientClass, WinnerSide};
+use crate::storage;
 
 #[test]
 fn initial_fee_liabilities_zero_after_initialization() {
@@ -302,4 +303,91 @@ fn total_withdrawable_tracks_parked_balances_correctly() {
 
     f.client().withdraw(&u2);
     assert_eq!(f.client().get_total_withdrawable(), 0);
+}
+
+// ── Overflow guards ─────────────────────────────────────────────────────────
+
+#[test]
+fn add_withdrawable_overflow_returns_typed_error() {
+    let f = Fixture::new(0, 0);
+    let who = f.user(10 * USDC);
+
+    f.env.as_contract(&f.contract_id, || {
+        storage::add_withdrawable(&f.env, &who, i128::MAX).unwrap();
+        let err = storage::add_withdrawable(&f.env, &who, 1).unwrap_err();
+        assert_eq!(err, Error::Overflow);
+
+        assert_eq!(storage::withdrawable(&f.env, &who), i128::MAX);
+        assert_eq!(storage::total_withdrawable(&f.env), i128::MAX);
+    });
+}
+
+#[test]
+fn add_accrued_fees_overflow_returns_typed_error() {
+    let f = Fixture::new(0, 0);
+    let who = f.user(10 * USDC);
+
+    f.env.as_contract(&f.contract_id, || {
+        storage::add_accrued_fees(&f.env, &who, i128::MAX).unwrap();
+        let err = storage::add_accrued_fees(&f.env, &who, 1).unwrap_err();
+        assert_eq!(err, Error::Overflow);
+
+        assert_eq!(storage::accrued_fees(&f.env, &who), i128::MAX);
+    });
+}
+
+#[test]
+fn add_claimed_fees_overflow_returns_typed_error() {
+    let f = Fixture::new(0, 0);
+    let who = f.user(10 * USDC);
+
+    f.env.as_contract(&f.contract_id, || {
+        storage::add_claimed_fees(&f.env, &who, i128::MAX).unwrap();
+        let err = storage::add_claimed_fees(&f.env, &who, 1).unwrap_err();
+        assert_eq!(err, Error::Overflow);
+
+        assert_eq!(storage::get_claimed_fees(&f.env, &who), i128::MAX);
+    });
+}
+
+#[test]
+fn add_accrued_class_fees_overflow_returns_typed_error() {
+    let f = Fixture::new(0, 0);
+    let who = f.user(10 * USDC);
+
+    f.env.as_contract(&f.contract_id, || {
+        storage::add_accrued_class_fees(&f.env, &who, FeeRecipientClass::Platform, i128::MAX)
+            .unwrap();
+        let err = storage::add_accrued_class_fees(
+            &f.env,
+            &who,
+            FeeRecipientClass::Platform,
+            1,
+        )
+        .unwrap_err();
+        assert_eq!(err, Error::Overflow);
+
+        assert_eq!(
+            storage::accrued_class_fees(&f.env, &who, FeeRecipientClass::Platform),
+            i128::MAX,
+        );
+    });
+
+    f.env.as_contract(&f.contract_id, || {
+        storage::add_accrued_class_fees(&f.env, &who, FeeRecipientClass::AgentOwner, i128::MAX)
+            .unwrap();
+        let err = storage::add_accrued_class_fees(
+            &f.env,
+            &who,
+            FeeRecipientClass::AgentOwner,
+            1,
+        )
+        .unwrap_err();
+        assert_eq!(err, Error::Overflow);
+
+        assert_eq!(
+            storage::accrued_class_fees(&f.env, &who, FeeRecipientClass::AgentOwner),
+            i128::MAX,
+        );
+    });
 }

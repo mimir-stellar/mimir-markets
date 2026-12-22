@@ -216,10 +216,10 @@ pub fn apply_fees(
 
     if platform_fee > 0 {
         let to = fees.platform_recipient.clone().unwrap();
-        storage::add_accrued_fees(env, &to, platform_fee);
-        storage::add_accrued_class_fees(env, &to, FeeRecipientClass::Platform, platform_fee);
-        storage::add_lifetime_fees_accrued(env, platform_fee);
-        storage::add_platform_fees_accrued(env, platform_fee);
+        storage::add_accrued_fees(env, &to, platform_fee)?;
+        storage::add_accrued_class_fees(env, &to, FeeRecipientClass::Platform, platform_fee)?;
+        storage::add_lifetime_fees_accrued(env, platform_fee)?;
+        storage::add_platform_fees_accrued(env, platform_fee)?;
         events::FeeAccrued {
             id: claim_id,
             recipient: to,
@@ -230,10 +230,10 @@ pub fn apply_fees(
     }
     if owner_fee > 0 {
         let to = fees.agent_owner_recipient.clone().unwrap();
-        storage::add_accrued_fees(env, &to, owner_fee);
-        storage::add_accrued_class_fees(env, &to, FeeRecipientClass::AgentOwner, owner_fee);
-        storage::add_lifetime_fees_accrued(env, owner_fee);
-        storage::add_agent_owner_fees_accrued(env, owner_fee);
+        storage::add_accrued_fees(env, &to, owner_fee)?;
+        storage::add_accrued_class_fees(env, &to, FeeRecipientClass::AgentOwner, owner_fee)?;
+        storage::add_lifetime_fees_accrued(env, owner_fee)?;
+        storage::add_agent_owner_fees_accrued(env, owner_fee)?;
         events::FeeAccrued {
             id: claim_id,
             recipient: to,

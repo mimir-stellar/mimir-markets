@@ -205,7 +205,7 @@ pub fn resolve_claim_versioned(
             // The creator takes the whole pot. One transfer, so it stays inline.
             let (owed, taken) =
                 fees::apply_fees(env, claim_id, claim.creator_stake, inflow, &claim.fees)?;
-            escrow::push_or_park(env, &usdc, &claim.creator, owed);
+            escrow::push_or_park(env, &usdc, &claim.creator, owed)?;
             paid = paid.checked_add(owed).ok_or(Error::Overflow)?;
             taken_fees = taken_fees.checked_add(taken).ok_or(Error::Overflow)?;
             // Challengers are owed nothing.
@@ -223,7 +223,7 @@ pub fn resolve_claim_versioned(
                     // Unspent liability returning to a LOSING creator is a
                     // partial refund of principal, not profit, so it carries no
                     // fee.
-                    escrow::push_or_park(env, &usdc, &claim.creator, refund);
+                    escrow::push_or_park(env, &usdc, &claim.creator, refund)?;
                     paid = paid.checked_add(refund).ok_or(Error::Overflow)?;
                 }
                 claim.remaining_escrow = claim
@@ -240,7 +240,7 @@ pub fn resolve_claim_versioned(
         // Draw or unresolvable: full refunds, no fee. Taking a cut of a returned
         // stake would make the protocol the only winner of an ambiguous market.
         _ => {
-            escrow::push_or_park(env, &usdc, &claim.creator, claim.creator_stake);
+            escrow::push_or_park(env, &usdc, &claim.creator, claim.creator_stake)?;
             paid = paid.checked_add(claim.creator_stake).ok_or(Error::Overflow)?;
             claim.remaining_escrow = claim.total_challenger_stake;
         }
@@ -438,7 +438,7 @@ pub fn claim_challenger_payout(
     storage::set_claim(env, claim_id, &claim);
 
     let usdc = storage::usdc(env)?;
-    escrow::push_or_park(env, &usdc, &challenger, owed);
+    escrow::push_or_park(env, &usdc, &challenger, owed)?;
 
     events::ChallengerPaid {
         id: claim_id,
@@ -524,15 +524,15 @@ pub fn claim_fees(env: &Env, who: Address) -> Result<i128, Error> {
     }
     let (plat_part, owner_part) = storage::clear_accrued_class_fees(env, &who);
     storage::clear_accrued_fees(env, &who); // effects before interaction
-    storage::add_claimed_fees(env, &who, amount);
-    storage::add_lifetime_fees_claimed(env, amount);
+    storage::add_claimed_fees(env, &who, amount)?;
+    storage::add_lifetime_fees_claimed(env, amount)?;
 
     let unclassed = (amount - (plat_part + owner_part)).max(0);
     if plat_part + unclassed > 0 {
-        storage::add_platform_fees_claimed(env, plat_part + unclassed);
+        storage::add_platform_fees_claimed(env, plat_part + unclassed)?;
     }
     if owner_part > 0 {
-        storage::add_agent_owner_fees_claimed(env, owner_part);
+        storage::add_agent_owner_fees_claimed(env, owner_part)?;
     }
 
     let usdc = storage::usdc(env)?;

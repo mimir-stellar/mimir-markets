@@ -533,13 +533,13 @@ fn withdrawable_batch_output_order_mirrors_input() {
 
     // Park distinct balances on each address.
     f.env.as_contract(&f.contract_id, || {
-        crate::storage::add_withdrawable(&f.env, &a, 1 * USDC);
+        crate::storage::add_withdrawable(&f.env, &a, 1 * USDC).unwrap();
     });
     f.env.as_contract(&f.contract_id, || {
-        crate::storage::add_withdrawable(&f.env, &b, 2 * USDC);
+        crate::storage::add_withdrawable(&f.env, &b, 2 * USDC).unwrap();
     });
     f.env.as_contract(&f.contract_id, || {
-        crate::storage::add_withdrawable(&f.env, &c, 3 * USDC);
+        crate::storage::add_withdrawable(&f.env, &c, 3 * USDC).unwrap();
     });
 
     let addrs = sdk_addrs(&f, &[c.clone(), a.clone(), b.clone()]);
@@ -558,7 +558,7 @@ fn withdrawable_batch_unknown_addresses_return_zero() {
     let unknown = f.user(10 * USDC);
 
     f.env.as_contract(&f.contract_id, || {
-        crate::storage::add_withdrawable(&f.env, &known, 5 * USDC);
+        crate::storage::add_withdrawable(&f.env, &known, 5 * USDC).unwrap();
     });
 
     let addrs = sdk_addrs(&f, &[unknown.clone(), known.clone(), unknown.clone()]);
@@ -625,10 +625,10 @@ fn withdrawable_batch_matches_individual_get_withdrawable() {
     let c = f.user(10 * USDC);
 
     f.env.as_contract(&f.contract_id, || {
-        crate::storage::add_withdrawable(&f.env, &a, 7 * USDC);
+        crate::storage::add_withdrawable(&f.env, &a, 7 * USDC).unwrap();
     });
     f.env.as_contract(&f.contract_id, || {
-        crate::storage::add_withdrawable(&f.env, &c, 11 * USDC);
+        crate::storage::add_withdrawable(&f.env, &c, 11 * USDC).unwrap();
     });
 
     let addrs = sdk_addrs(&f, &[a.clone(), b.clone(), c.clone()]);

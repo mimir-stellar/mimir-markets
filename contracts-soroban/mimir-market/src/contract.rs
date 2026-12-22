@@ -571,8 +571,8 @@ impl MimirMarket {
     }
 
     #[cfg(test)]
-    pub fn add_withdrawable(env: Env, who: Address, amount: i128) {
-        storage::add_withdrawable(&env, &who, amount);
+    pub fn add_withdrawable(env: Env, who: Address, amount: i128) -> Result<(), Error> {
+        storage::add_withdrawable(&env, &who, amount)
     }
 
     pub fn get_accrued_fees(env: Env, who: Address) -> i128 {

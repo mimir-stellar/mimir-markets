@@ -392,7 +392,7 @@ pub fn transition_deadline(env: &Env, claim_id: u64) -> Result<(), Error> {
     // hold a parked balance from an earlier settlement that is not this refund.
     let usdc = storage::usdc(env)?;
     let pending_before = storage::withdrawable(env, &creator);
-    escrow::push_or_park(env, &usdc, &creator, refund);
+    escrow::push_or_park(env, &usdc, &creator, refund)?;
 
     events::ClaimCancelled {
         id: claim_id,
@@ -498,7 +498,7 @@ pub fn cancel_claim(env: &Env, claim_id: u64) -> Result<(), Error> {
     // The event reports the DELTA: the creator may already hold a parked
     // balance from an earlier settlement, and that is not this refund.
     let pending_before = storage::withdrawable(env, &creator);
-    escrow::push_or_park(env, &usdc, &creator, refund);
+    escrow::push_or_park(env, &usdc, &creator, refund)?;
 
     events::ClaimCancelled {
         id: claim_id,

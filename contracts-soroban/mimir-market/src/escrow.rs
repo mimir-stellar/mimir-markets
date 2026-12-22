@@ -47,16 +47,16 @@ pub fn pull(env: &Env, usdc: &Address, from: &Address, amount: i128) -> Result<(
 /// no blacklist, but a frozen or authorization-revoked trustline makes the SAC
 /// transfer fail the same way — so the pull fallback is kept, using `try_` to
 /// recover from the sub-call failure rather than propagating it.
-pub fn push_or_park(env: &Env, usdc: &Address, to: &Address, amount: i128) {
+pub fn push_or_park(env: &Env, usdc: &Address, to: &Address, amount: i128) -> Result<(), Error> {
     if amount == 0 {
-        return;
+        return Ok(());
     }
     let client = token::TokenClient::new(env, usdc);
     let here = env.current_contract_address();
     match client.try_transfer(&here, to, &amount) {
         Ok(Ok(())) => {}
         _ => {
-            storage::add_withdrawable(env, to, amount);
+            storage::add_withdrawable(env, to, amount)?;
             events::WithdrawalPending {
                 to: to.clone(),
                 amount,
@@ -64,6 +64,7 @@ pub fn push_or_park(env: &Env, usdc: &Address, to: &Address, amount: i128) {
             .publish(env);
         }
     }
+    Ok(())
 }
 
 /// Push a payout, propagating failure. Used by the pull endpoints, where the
