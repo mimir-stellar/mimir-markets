@@ -258,6 +258,8 @@ jobs:
       - name: Verify lockfile reproducibility
         run: git diff --exit-code package-lock.json
       - run: npm run check:terms
+      - name: Check relative and alias import resolution
+        run: npm run check:imports
       - run: npm run typecheck
       - run: npm run test:node
       - run: npm run smoke:browser
