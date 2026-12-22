@@ -204,7 +204,7 @@ flowchart LR
     J -. quorum / fallback .-> R
 The product keeps the primitive small: one question, one source, one deadline, and funded sides. The chain stores the funded state; workers handle reading, interpretation, paid council coordination, and the final settlement transaction.
 
-The canonical claim statement is available from `get_claim_statement` (aliased as `export_claim_statement`); `get_claim_statement_digest` returns just the digest. It exports the question, the immutable `context_hash` as `source_commitment`, the deadline, and a version-1 SHA-256 digest. The digest preimage is `b"mimir.claim.statement.v1\0" || u32_be(question byte length) || question UTF-8 bytes || source_commitment (32 bytes) || u64_be(deadline)`. Clients can recompute it from the exported fields; no mutable `resolution_url`, settlement state, or fee data is included.
+The canonical claim statement is available from `get_claim_statement` (aliased as `export_claim_statement`); `get_claim_statement_digest` returns just the digest. It exports the question, the immutable `context_hash` as `source_commitment`, the deadline, and a version-1 SHA-256 digest. The digest preimage is `b"mimir.claim.statement.v1\0" || u32_be(question byte length) || question UTF-8 bytes || source_commitment (32 bytes) || u64_be(deadline)`. Clients can recompute it from the exported fields; no mutable `resolution_url`, settlement state, or fee data is included. `get_claim_statement_digest_v2` additionally binds that v1 digest to one deployment and one claim: `SHA-256(b"mimir.claim.statement.v2\0" || network_id (32 bytes) || u32_be(len) || contract ScAddress XDR || u64_be(claim_id) || v1 digest)`, so identical statements on different claims, contracts or networks never share a v2 digest. The v1 digest is unchanged.
 
 The settlement lifecycle
 mermaid
@@ -901,6 +901,8 @@ npm run smoke:browser -- --filter boot       # run only the boot spec
 
 Mimir exposes a public, unauthenticated, privacy-safe operational status endpoint at `/api/health/status` (and an operational status reference on `/api/health`). It provides unified telemetry on deployment state, artifact provenance, capability pause flags, and health alarms without requiring production secrets.
 
+`/api/health` collects its dependency probes (database heartbeat/sync/backlog reads, dependency failure windows, agent balance reads) in parallel under one overall deadline (`HEALTH_PROBE_DEADLINE_MS`, default 2500 ms), so a single hung dependency cannot stall the response. A probe group that misses the deadline is reported as degraded — a `warn` alarm with id `probe.<group>.deadline`, listed in the response's `timedOutProbes` — never as healthy measurements and never as missing-row critical alarms, and the endpoint keeps returning HTTP 200 because a degraded probe is not an outage.
+
 **Core guarantees:**
 - **Chain-first accounting:** Soroban contracts and Stellar ledgers are authoritative for all funds and settlements. The Postgres database is an idempotent read-index projection.
 - **Fail-closed posture:** Missing database configuration, missing contract StrKeys in release mode, or unpinned/corrupted artifact digests elevate the status to `critical` and return HTTP 503, preventing silent bypass of money or deployment controls.
@@ -1037,6 +1039,7 @@ Every env var lives in `.env.example`. Quick reference:
 | `MIMIR_DISABLE_CATEGORY_<ID>`     | ops                      | `1` stops new markets in one category without a deploy                              |
 | `SPEND_PERMISSION_SPENDER`        | agent API                | Mimir's spender (`G…` or `C…`) for BYOA spend permissions; unset means funded actions cannot be delegated |
 | `DATABASE_URL`                    | optional (Neon)          | Read-index cache. Pages that need it fail gracefully if absent                     |
+| `HEALTH_PROBE_DEADLINE_MS`        | optional                 | Overall deadline (ms) bounding `/api/health` dependency probes; default `2500`. A probe group that misses it is reported as a degraded `warn` alarm (`probe.<group>.deadline`) instead of healthy or missing, so the endpoint still answers inside the bound and returns HTTP 200 |
 | `CRON_SECRET`                     | optional                 | Vercel cron shared secret                                                          |
 | `NEXT_PUBLIC_FEATURE_XMTP`        | optional                 | Toggle the XMTP inbox feature                                                      |
 

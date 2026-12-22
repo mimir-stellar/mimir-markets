@@ -436,6 +436,7 @@ export function evaluateOperationalStatusReport(
     : {
         status: "ok" as Severity,
         alarms: [],
+        timedOutProbes: [],
         measurements: {
           indexLastSyncAgeSec: 0,
           oldestQueuedJobAgeSec: 0,

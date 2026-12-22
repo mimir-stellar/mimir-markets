@@ -843,8 +843,9 @@ pub fn entitlements_page(
 
     let start = offset.min(total);
     let remaining = total - start;
+    // `limit = 0` means "one full page", never the whole roster, so every page stays bounded.
     let take = if limit == 0 {
-        remaining
+        remaining.min(MAX_ENTITLEMENT_PAGE)
     } else {
         limit.min(remaining)
     };

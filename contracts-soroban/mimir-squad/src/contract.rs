@@ -113,7 +113,7 @@ impl MimirSquad {
     /// A paginated, read-only window into a market's participant entitlements.
     ///
     /// Returns up to `limit` records starting at `offset` (0-based); `limit = 0`
-    /// returns every remaining record. `limit` above `MAX_ENTITLEMENT_PAGE` is
+    /// returns at most `MAX_ENTITLEMENT_PAGE` records. `limit` above `MAX_ENTITLEMENT_PAGE` is
     /// refused, so one page is always bounded. The roster is ordered `SIDE_A`
     /// entries first, then `SIDE_B`, each in deposit order, and `total` reports
     /// the full roster length so a caller can detect the last page.
