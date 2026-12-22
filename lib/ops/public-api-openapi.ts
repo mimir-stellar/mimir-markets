@@ -890,6 +890,11 @@ export function buildPublicApiSchemas(): Record<string, Record<string, unknown>>
       status: { type: "string", enum: [...HEALTH_SEVERITIES] },
       alarms: { type: "array", items: HealthAlarmSchema },
       measurements: HealthMeasurementsSchema,
+      timedOutProbes: {
+        type: "array",
+        description: "Probe groups that missed the `HEALTH_PROBE_DEADLINE_MS` deadline and are reported as degraded.",
+        items: { type: "string", enum: ["database", "failure-window", "balance"] },
+      },
       operationalStatusUrl: { type: "string", const: "/api/health/status" },
     },
   };
