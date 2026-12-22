@@ -104,14 +104,25 @@ export type ActivityKind = "created" | "challenged" | "resolved";
 
 export interface ActivityRow {
   kind: ActivityKind;
-  /** Ledger sequence number of the event. */
-  ledger: number;
-  /** ISO timestamp of the event, if known. */
-  timestamp: string | null;
+  claimId: number;
+  /** Creator or challenger address. Empty for `resolved`, which logs no actor. */
+  actor: string;
+  /** Display USDC staked. Only meaningful for `challenged`. */
+  stakeUsdc: number;
   /** Transaction hash for the explorer link. */
   txHash: string;
-  /** Actor address (creator / challenger / resolver), if known. */
-  actor: string | null;
+  /** Ledger sequence number of the event. */
+  ledger: number;
+  /** Ledger close time in unix seconds. */
+  at: number;
+  /** Present on `created`. */
+  category?: string;
+  /** Present on `resolved`: 1 creator, 2 challengers, 3 draw, 4 unresolvable. */
+  winnerSide?: number;
+  /** Present on `resolved`: verdict confidence, 0-100. */
+  confidence?: number;
+  /** Present on `resolved`: the oracle's reasoning, truncated. */
+  summary?: string;
 }
 
 // Re-export so consumers only need to import from one place.

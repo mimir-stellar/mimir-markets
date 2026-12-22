@@ -521,6 +521,14 @@ export function buildCapabilityDocument(
       routeKey: "/api/vs/[id]?invite",
     }),
     makePublicReadEndpoint({
+      id: "vs.activity.list",
+      path: "/api/vs/{id}/activity",
+      summary: "List a claim's created, challenged, and resolved contract events.",
+      cacheControl: vsCacheControl,
+      auth: "none_or_invite",
+      routeKey: "/api/vs/[id]/activity",
+    }),
+    makePublicReadEndpoint({
       id: "vs.reasoning.list",
       path: "/api/vs/{id}/reasoning",
       summary: "List the public agent reasoning timeline for a claim.",
