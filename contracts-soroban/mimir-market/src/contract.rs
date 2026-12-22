@@ -216,6 +216,14 @@ impl MimirMarket {
         Ok(claims::get_claim_statement(&env, claim_id)?.digest)
     }
 
+    /// v2 digest: the v1 statement digest bound to this contract address, the
+    /// network id and the claim id, so identical statements on different claims
+    /// or deployments differ. See `util::claim_statement_digest_v2` for the byte
+    /// encoding. The v1 views are unchanged.
+    pub fn get_claim_statement_digest_v2(env: Env, claim_id: u64) -> Result<BytesN<32>, Error> {
+        claims::get_claim_statement_digest_v2(&env, claim_id)
+    }
+
     /// Paginated list of claim ids created by `creator`, in creation order.
     ///
     /// Returns up to `limit` ids starting at `offset` (0-based) together with

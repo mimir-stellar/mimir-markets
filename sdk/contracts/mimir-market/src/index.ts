@@ -1212,6 +1212,15 @@ export interface Client {
   get_fee_policy_compatibility: (options?: MethodOptions) => Promise<AssembledTransaction<Result<FeePolicyCompatibility>>>
 
   /**
+   * Construct and simulate a get_claim_statement_digest_v2 transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * v2 digest: the v1 statement digest bound to this contract address, the
+   * network id and the claim id, so identical statements on different claims
+   * or deployments differ. See `util::claim_statement_digest_v2` for the byte
+   * encoding. The v1 views are unchanged.
+   */
+  get_claim_statement_digest_v2: ({claim_id}: {claim_id: u64}, options?: MethodOptions) => Promise<AssembledTransaction<Result<Buffer>>>
+
+  /**
    * Construct and simulate a get_resolution_expiration_policy transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
    * Read-only descriptor of the currently approved oracle resolution and
    * claim expiration policy enforced by `claims` and `resolve`.
@@ -1357,6 +1366,7 @@ export class Client extends ContractClient {
         "AAAAAAAAAGtEaWdlc3Qtb25seSB2aWV3IGZvciBjYWxsZXJzIHRoYXQgbmVlZCBqdXN0IHRoZSBjYW5vbmljYWwgdjEgZGlnZXN0CndpdGhvdXQgbWFyc2hhbGxpbmcgdGhlIGZ1bGwgc3RhdGVtZW50LgAAAAAaZ2V0X2NsYWltX3N0YXRlbWVudF9kaWdlc3QAAAAAAAEAAAAAAAAACGNsYWltX2lkAAAABgAAAAEAAAPpAAAD7gAAACAAAAAD",
         "AAAAAAAAAFNSZXR1cm4gZmVlIGxpYWJpbGl0eSBmb3IgYSBzcGVjaWZpYyBrbm93biByZWNpcGllbnQgY2xhc3MgKFBsYXRmb3JtIG9yIEFnZW50T3duZXIpLgAAAAAaZ2V0X2ZlZV9saWFiaWxpdHlfYnlfY2xhc3MAAAAAAAEAAAAAAAAAD3JlY2lwaWVudF9jbGFzcwAAAAfQAAAAEUZlZVJlY2lwaWVudENsYXNzAAAAAAAAAQAAA+kAAAfQAAAAEUZlZUNsYXNzTGlhYmlsaXR5AAAAAAAAAw==",
         "AAAAAAAAAMlCb3VuZGVkIGZlZS1wb2xpY3kgY29tcGF0aWJpbGl0eSBxdWVyeSBmb3IgZ2VuZXJhdGVkIGNsaWVudHMuCgpQdXJlIHJlYWQgcmV0dXJuaW5nIHN1cHBvcnRlZCBwb2xpY3kgZmllbGRzLCBoYXJkIGNhcHMsIHRpbWVsb2NrLApVU0RDIGVzY3JvdyBzY2FsZSwgcm91bmRpbmcgc2VtYW50aWNzLCBhbmQgY3VycmVudC9wZW5kaW5nIHBvbGljeSBzdGF0ZS4AAAAAAAAcZ2V0X2ZlZV9wb2xpY3lfY29tcGF0aWJpbGl0eQAAAAAAAAABAAAD6QAAB9AAAAAWRmVlUG9saWN5Q29tcGF0aWJpbGl0eQAAAAAAAw==",
+        "AAAAAAAAAP92MiBkaWdlc3Q6IHRoZSB2MSBzdGF0ZW1lbnQgZGlnZXN0IGJvdW5kIHRvIHRoaXMgY29udHJhY3QgYWRkcmVzcywgdGhlCm5ldHdvcmsgaWQgYW5kIHRoZSBjbGFpbSBpZCwgc28gaWRlbnRpY2FsIHN0YXRlbWVudHMgb24gZGlmZmVyZW50IGNsYWltcwpvciBkZXBsb3ltZW50cyBkaWZmZXIuIFNlZSBgdXRpbDo6Y2xhaW1fc3RhdGVtZW50X2RpZ2VzdF92MmAgZm9yIHRoZSBieXRlCmVuY29kaW5nLiBUaGUgdjEgdmlld3MgYXJlIHVuY2hhbmdlZC4AAAAAHWdldF9jbGFpbV9zdGF0ZW1lbnRfZGlnZXN0X3YyAAAAAAAAAQAAAAAAAAAIY2xhaW1faWQAAAAGAAAAAQAAA+kAAAPuAAAAIAAAAAM=",
         "AAAAAAAAAQZSZWFkLW9ubHkgZGVzY3JpcHRvciBvZiB0aGUgY3VycmVudGx5IGFwcHJvdmVkIG9yYWNsZSByZXNvbHV0aW9uIGFuZApjbGFpbSBleHBpcmF0aW9uIHBvbGljeSBlbmZvcmNlZCBieSBgY2xhaW1zYCBhbmQgYHJlc29sdmVgLgoKUHVyZSByZWFkOiByZXF1aXJlcyBubyBhdXRoLCB0b3VjaGVzIG5vIHN0b3JhZ2UsIG1vdmVzIG5vIFVTREMsIGFuZApwcmVzZXJ2ZXMgb3JhY2xlLW9ubHkgcmVzb2x1dGlvbiBhbmQgZXhpc3Rpbmcgd2l0aGRyYXdhbCByaWdodHMuAAAAAAAgZ2V0X3Jlc29sdXRpb25fZXhwaXJhdGlvbl9wb2xpY3kAAAAAAAAAAQAAB9AAAAAaUmVzb2x1dGlvbkV4cGlyYXRpb25Qb2xpY3kAAA==" ]),
       options
     )
@@ -1417,6 +1427,7 @@ export class Client extends ContractClient {
         get_claim_statement_digest: this.txFromJSON<Result<Buffer>>,
         get_fee_liability_by_class: this.txFromJSON<Result<FeeClassLiability>>,
         get_fee_policy_compatibility: this.txFromJSON<Result<FeePolicyCompatibility>>,
+        get_claim_statement_digest_v2: this.txFromJSON<Result<Buffer>>,
         get_resolution_expiration_policy: this.txFromJSON<ResolutionExpirationPolicy>
   }
 }
