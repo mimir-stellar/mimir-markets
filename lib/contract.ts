@@ -1021,14 +1021,14 @@ export async function cancelFeePolicy(
 export async function getWithdrawable(address: string): Promise<bigint> {
   if (!isMarketConfigured()) return 0n;
   const tx = await marketReader().get_withdrawable({ who: address });
-  return tx.result ?? 0n;
+  return unwrap<bigint>("get_withdrawable", tx.result) ?? 0n;
 }
 
 /** Accrued, unclaimed fees owed to `address`, in atomic USDC. */
 export async function getAccruedFees(address: string): Promise<bigint> {
   if (!isMarketConfigured()) return 0n;
   const tx = await marketReader().get_accrued_fees({ who: address });
-  return tx.result ?? 0n;
+  return unwrap<bigint>("get_accrued_fees", tx.result) ?? 0n;
 }
 
 /**
@@ -1518,7 +1518,7 @@ export async function getSquadDeposit(
     side,
     who,
   });
-  return tx.result ?? 0n;
+  return unwrap<bigint>("get_deposit", tx.result) ?? 0n;
 }
 
 export async function hasSquadClaimed(
