@@ -86,6 +86,16 @@ export const REVIEWED_PACKAGE_SCRIPTS: Readonly<Record<string, ReviewedScriptSpe
     category: "contract",
     supportsArgForwarding: true,
   },
+  "check:imports": {
+    command: "node scripts/ci/check-import-resolution.mjs",
+    category: "quality",
+    supportsArgForwarding: true,
+  },
+  "check:worker-env-docs": {
+    command: "node scripts/check-worker-env-docs.mjs",
+    category: "quality",
+    supportsArgForwarding: true,
+  },
   "ci:changed-paths": {
     command: "node scripts/ci/changed-paths.mjs",
     category: "quality",

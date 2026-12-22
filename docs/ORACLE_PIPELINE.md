@@ -361,6 +361,7 @@ Every environment variable read directly or indirectly by `agents/oracle/index.t
 | `GROQ_API_KEYS` | *(optional)* | Comma-separated Groq API keys for rotation. |
 | `OPENROUTER_API_KEY` | *(optional)* | OpenRouter API key used as fallback LLM provider. |
 | `ORACLE_POLL_INTERVAL_MS` | `60000` | Worker poll cadence in milliseconds (default 60 seconds). |
+| `ORACLE_STATE_DIR` | *(unset)* | Directory for the persisted claim-evaluation dedupe store; when unset the store is kept in memory only. |
 | `ORACLE_LLM_THROTTLE_MS` | `8000` | Minimum milliseconds between consecutive LLM calls to respect free-tier RPM limits. |
 | `ORACLE_SETTLEMENT_DELAY_MS` | `900000` | Cooldown in milliseconds between successive claim settlements in the same poll (default 15 minutes). |
 | `AUTO_CHALLENGE` | `0` | Enable oracle auto-challenger role (`1` to enable, default off). |
