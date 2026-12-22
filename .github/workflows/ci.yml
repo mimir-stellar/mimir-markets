@@ -106,6 +106,8 @@ jobs:
         run: npm run check:locales:strict
       - if: matrix.tier == 'app'
         run: npm run check:driver-parity
+      - name: Check relative and alias import resolution
+        run: npm run check:imports
       - run: npm run typecheck
       # The published agent API contract must be what the live code serves. Fails
       # if docs/openapi-agent-v1.yaml or schemas/agent-api-v1.schema.json drift;
