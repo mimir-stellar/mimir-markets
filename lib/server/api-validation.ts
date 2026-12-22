@@ -50,8 +50,6 @@ export function parsePositiveIntegerParam(value: string | undefined): number | n
 
 export const CHALLENGE_OPPORTUNITIES_MAX_LIMIT = 100;
 
-const CANONICAL_POSITIVE_INTEGER_PATTERN = /^[1-9]\d*$/;
-
 /**
  * Parse a `limit` query value written as a canonical decimal integer.
  *

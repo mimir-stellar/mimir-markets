@@ -956,8 +956,28 @@ export interface Client {
    * seq 1 were never recorded on chain (claim predates history tracking),
    * and `missing_seq` names an archived entry the page stopped at.
    * Unknown claim ids return `Error::ClaimNotFound`.
+   * 
+   * This read only exte
    */
   get_claim_history: ({claim_id, cursor, limit}: {claim_id: u64, cursor: u32, limit: u32}, options?: MethodOptions) => Promise<AssembledTransaction<Result<ClaimHistoryPage>>>
+
+  /**
+   * Construct and simulate a bump_claim_history transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Permissionless TTL bump for a claim's history entries (#1135).
+   * 
+   * Extends the TTL of the claim's history head and of up to
+   * `MAX_HISTORY_PAGE_SIZE` present entries starting at `from_seq`.
+   * Requires no auth (no `Address` argument, no `require_auth`), moves no
+   * funds and mutates no claim state beyond ledger TTLs.
+   * 
+   * Bounded: a `count` larger than `MAX_HISTORY_PAGE_SIZE` is refused with
+   * `Error::HistoryPageTooLarge` before any storage read, and `count = 0`
+   * bumps nothing and returns `0`. `from_seq = 0` is treated as seq `1`.
+   * Archived entries inside the range are skipped without failing; the
+   * return value is the number of entries whose TTL was actually bumped.
+   * Unknown claim ids return `Error::ClaimNotFound`.
+   */
+  bump_claim_history: ({claim_id, from_seq, count}: {claim_id: u64, from_seq: u32, count: u32}, options?: MethodOptions) => Promise<AssembledTransaction<Result<u32>>>
 
   /**
    * Construct and simulate a execute_fee_policy transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
@@ -1306,7 +1326,8 @@ export class Client extends ContractClient {
         "AAAAAAAAAAAAAAAQZ2V0X3dpdGhkcmF3YWJsZQAAAAEAAAAAAAAAA3dobwAAAAATAAAAAQAAAAs=",
         "AAAAAAAAAAAAAAAQcXVldWVfZmVlX3BvbGljeQAAAAMAAAAAAAAAEHBsYXRmb3JtX2ZlZV9icHMAAAAEAAAAAAAAABNhZ2VudF9vd25lcl9mZWVfYnBzAAAAAAQAAAAAAAAAEnBsYXRmb3JtX3JlY2lwaWVudAAAAAAD6AAAABMAAAABAAAD6QAAAAIAAAAD",
         "AAAAAAAAAAAAAAARY2FuY2VsX2ZlZV9wb2xpY3kAAAAAAAAAAAAAAQAAA+kAAAACAAAAAw==",
-        "AAAAAAAAA+tPbmUgYm91bmRlZCBwYWdlIG9mIGEgY2xhaW0ncyB0cmFuc2l0aW9uIGhpc3RvcnkgKCM3ODEpLCBvbGRlc3QgZmlyc3QuCgpFYWNoIHRyYW5zaXRpb24gY2FycmllcyBpdHMgc3RhYmxlIGlkZW50aXR5IGAoY2xhaW1faWQsIHNlcSlgOyBgc2VxYApzdGFydHMgYXQgMSBhbmQgaXMgbmV2ZXIgcmV1c2VkLCBzbyBhIHJlZmVyZW5jZSBzdGF5cyB2YWxpZCBhcyBuZXcKdHJhbnNpdGlvbnMgYXJlIGFwcGVuZGVkLiBSZXR1cm5zIHRyYW5zaXRpb25zIHdpdGggYHNlcSA+IGN1cnNvcmAKKGBjdXJzb3IgPSAwYCBmb3IgdGhlIGZpcnN0IHBhZ2U7IHRoZW4gdGhlIHByZXZpb3VzIGBuZXh0X2N1cnNvcmApLgoKQm91bmRlZDogYXQgbW9zdCBgTUFYX0hJU1RPUllfUEFHRV9TSVpFYCAoNTApIGVudHJpZXMgcGVyIGNhbGw7CmBsaW1pdCA9IDBgIG1lYW5zIHRoYXQgbWF4aW11bSBhbmQgYSBsYXJnZXIgYGxpbWl0YCBpcyByZWZ1c2VkIHdpdGgKYEVycm9yOjpIaXN0b3J5UGFnZVRvb0xhcmdlYCBiZWZvcmUgYW55IHN0b3JhZ2UgcmVhZC4gVGhlIHJlYWQgb3BlbnMgb25lCmVudHJ5IHBlciByZXR1cm5lZCB0cmFuc2l0aW9uIHBsdXMgdGhlIGNsYWltJ3MgaGlzdG9yeSBoZWFkIGFuZCBuZXZlcgp0aGUgY2hhbGxlbmdlciByb3N0ZXIsIHNvIGl0cyBjb3N0IGlzIE8ocGFnZSksIG5vdCBPKGNoYWxsZW5nZXJzKS4KCkluY29tcGxldGUgaGlzdG9yeSBpcyBleHBsaWNpdDogYG5leHRfY3Vyc29yYCBpcyBgU29tZWAgd2hpbGUgbGF0ZXIKdHJhbnNpdGlvbnMgZXhpc3QsIGBmcm9tX2dlbmVzaXMgPT0gZmFsc2VgIG1lYW5zIHRyYW5zaXRpb25zIGJlZm9yZQpzZXEgMSB3ZXJlIG5ldmVyIHJlY29yZGVkIG9uIGNoYWluIChjbGFpbSBwcmVkYXRlcyBoaXN0b3J5IHRyYWNraW5nKSwKYW5kIGBtaXNzaW5nX3NlcWAgbmFtZXMgYW4gYXJjaGl2ZWQgZW50cnkgdGhlIHBhZ2Ugc3RvcHBlZCBhdC4KVW5rbm93biBjbGFpbSBpZHMgcmV0dXJuIGBFcnJvcjo6Q2xhaW1Ob3RGb3VuZGAuAAAAABFnZXRfY2xhaW1faGlzdG9yeQAAAAAAAAMAAAAAAAAACGNsYWltX2lkAAAABgAAAAAAAAAGY3Vyc29yAAAAAAAEAAAAAAAAAAVsaW1pdAAAAAAAAAQAAAABAAAD6QAAB9AAAAAQQ2xhaW1IaXN0b3J5UGFnZQAAAAM=",
+        "AAAAAAAABABPbmUgYm91bmRlZCBwYWdlIG9mIGEgY2xhaW0ncyB0cmFuc2l0aW9uIGhpc3RvcnkgKCM3ODEpLCBvbGRlc3QgZmlyc3QuCgpFYWNoIHRyYW5zaXRpb24gY2FycmllcyBpdHMgc3RhYmxlIGlkZW50aXR5IGAoY2xhaW1faWQsIHNlcSlgOyBgc2VxYApzdGFydHMgYXQgMSBhbmQgaXMgbmV2ZXIgcmV1c2VkLCBzbyBhIHJlZmVyZW5jZSBzdGF5cyB2YWxpZCBhcyBuZXcKdHJhbnNpdGlvbnMgYXJlIGFwcGVuZGVkLiBSZXR1cm5zIHRyYW5zaXRpb25zIHdpdGggYHNlcSA+IGN1cnNvcmAKKGBjdXJzb3IgPSAwYCBmb3IgdGhlIGZpcnN0IHBhZ2U7IHRoZW4gdGhlIHByZXZpb3VzIGBuZXh0X2N1cnNvcmApLgoKQm91bmRlZDogYXQgbW9zdCBgTUFYX0hJU1RPUllfUEFHRV9TSVpFYCAoNTApIGVudHJpZXMgcGVyIGNhbGw7CmBsaW1pdCA9IDBgIG1lYW5zIHRoYXQgbWF4aW11bSBhbmQgYSBsYXJnZXIgYGxpbWl0YCBpcyByZWZ1c2VkIHdpdGgKYEVycm9yOjpIaXN0b3J5UGFnZVRvb0xhcmdlYCBiZWZvcmUgYW55IHN0b3JhZ2UgcmVhZC4gVGhlIHJlYWQgb3BlbnMgb25lCmVudHJ5IHBlciByZXR1cm5lZCB0cmFuc2l0aW9uIHBsdXMgdGhlIGNsYWltJ3MgaGlzdG9yeSBoZWFkIGFuZCBuZXZlcgp0aGUgY2hhbGxlbmdlciByb3N0ZXIsIHNvIGl0cyBjb3N0IGlzIE8ocGFnZSksIG5vdCBPKGNoYWxsZW5nZXJzKS4KCkluY29tcGxldGUgaGlzdG9yeSBpcyBleHBsaWNpdDogYG5leHRfY3Vyc29yYCBpcyBgU29tZWAgd2hpbGUgbGF0ZXIKdHJhbnNpdGlvbnMgZXhpc3QsIGBmcm9tX2dlbmVzaXMgPT0gZmFsc2VgIG1lYW5zIHRyYW5zaXRpb25zIGJlZm9yZQpzZXEgMSB3ZXJlIG5ldmVyIHJlY29yZGVkIG9uIGNoYWluIChjbGFpbSBwcmVkYXRlcyBoaXN0b3J5IHRyYWNraW5nKSwKYW5kIGBtaXNzaW5nX3NlcWAgbmFtZXMgYW4gYXJjaGl2ZWQgZW50cnkgdGhlIHBhZ2Ugc3RvcHBlZCBhdC4KVW5rbm93biBjbGFpbSBpZHMgcmV0dXJuIGBFcnJvcjo6Q2xhaW1Ob3RGb3VuZGAuCgpUaGlzIHJlYWQgb25seSBleHRlAAAAEWdldF9jbGFpbV9oaXN0b3J5AAAAAAAAAwAAAAAAAAAIY2xhaW1faWQAAAAGAAAAAAAAAAZjdXJzb3IAAAAAAAQAAAAAAAAABWxpbWl0AAAAAAAABAAAAAEAAAPpAAAH0AAAABBDbGFpbUhpc3RvcnlQYWdlAAAAAw==",
+        "AAAAAAAAAr9QZXJtaXNzaW9ubGVzcyBUVEwgYnVtcCBmb3IgYSBjbGFpbSdzIGhpc3RvcnkgZW50cmllcyAoIzExMzUpLgoKRXh0ZW5kcyB0aGUgVFRMIG9mIHRoZSBjbGFpbSdzIGhpc3RvcnkgaGVhZCBhbmQgb2YgdXAgdG8KYE1BWF9ISVNUT1JZX1BBR0VfU0laRWAgcHJlc2VudCBlbnRyaWVzIHN0YXJ0aW5nIGF0IGBmcm9tX3NlcWAuClJlcXVpcmVzIG5vIGF1dGggKG5vIGBBZGRyZXNzYCBhcmd1bWVudCwgbm8gYHJlcXVpcmVfYXV0aGApLCBtb3ZlcyBubwpmdW5kcyBhbmQgbXV0YXRlcyBubyBjbGFpbSBzdGF0ZSBiZXlvbmQgbGVkZ2VyIFRUTHMuCgpCb3VuZGVkOiBhIGBjb3VudGAgbGFyZ2VyIHRoYW4gYE1BWF9ISVNUT1JZX1BBR0VfU0laRWAgaXMgcmVmdXNlZCB3aXRoCmBFcnJvcjo6SGlzdG9yeVBhZ2VUb29MYXJnZWAgYmVmb3JlIGFueSBzdG9yYWdlIHJlYWQsIGFuZCBgY291bnQgPSAwYApidW1wcyBub3RoaW5nIGFuZCByZXR1cm5zIGAwYC4gYGZyb21fc2VxID0gMGAgaXMgdHJlYXRlZCBhcyBzZXEgYDFgLgpBcmNoaXZlZCBlbnRyaWVzIGluc2lkZSB0aGUgcmFuZ2UgYXJlIHNraXBwZWQgd2l0aG91dCBmYWlsaW5nOyB0aGUKcmV0dXJuIHZhbHVlIGlzIHRoZSBudW1iZXIgb2YgZW50cmllcyB3aG9zZSBUVEwgd2FzIGFjdHVhbGx5IGJ1bXBlZC4KVW5rbm93biBjbGFpbSBpZHMgcmV0dXJuIGBFcnJvcjo6Q2xhaW1Ob3RGb3VuZGAuAAAAABJidW1wX2NsYWltX2hpc3RvcnkAAAAAAAMAAAAAAAAACGNsYWltX2lkAAAABgAAAAAAAAAIZnJvbV9zZXEAAAAEAAAAAAAAAAVjb3VudAAAAAAAAAQAAAABAAAD6QAAAAQAAAAD",
         "AAAAAAAAAC1QZXJtaXNzaW9ubGVzcyBvbmNlIHRoZSB0aW1lbG9jayBoYXMgZWxhcHNlZC4AAAAAAAASZXhlY3V0ZV9mZWVfcG9saWN5AAAAAAAAAAAAAQAAA+kAAAACAAAAAw==",
         "AAAAAAAAAQhQYWdpbmF0ZWQgbGlzdCBvZiBjbGFpbSBpZHMgY3JlYXRlZCBieSBgY3JlYXRvcmAsIGluIGNyZWF0aW9uIG9yZGVyLgoKUmV0dXJucyB1cCB0byBgbGltaXRgIGlkcyBzdGFydGluZyBhdCBgb2Zmc2V0YCAoMC1iYXNlZCkgdG9nZXRoZXIgd2l0aAp0aGUgY3JlYXRvcidzIHRvdGFsIGNsYWltIGNvdW50LiBBbiBgb2Zmc2V0YCBiZXlvbmQgdGhlIGVuZCBvZiB0aGUgaW5kZXgKcmV0dXJucyBhbiBlbXB0eSBgVmVjYCB3aXRoIGB0b3RhbGAgc2V0IGNvcnJlY3RseS4AAAASZ2V0X2NyZWF0b3JfY2xhaW1zAAAAAAADAAAAAAAAAAdjcmVhdG9yAAAAABMAAAAAAAAABm9mZnNldAAAAAAABAAAAAAAAAAFbGltaXQAAAAAAAAEAAAAAQAAA+kAAAPtAAAAAgAAA+oAAAAGAAAABAAAAAM=",
         "AAAAAAAAAAAAAAASZ2V0X3BlbmRpbmdfb3JhY2xlAAAAAAAAAAAAAQAAA+gAAAfQAAAADVBlbmRpbmdPcmFjbGUAAAA=",
@@ -1366,6 +1387,7 @@ export class Client extends ContractClient {
         queue_fee_policy: this.txFromJSON<Result<void>>,
         cancel_fee_policy: this.txFromJSON<Result<void>>,
         get_claim_history: this.txFromJSON<Result<ClaimHistoryPage>>,
+        bump_claim_history: this.txFromJSON<Result<u32>>,
         execute_fee_policy: this.txFromJSON<Result<void>>,
         get_creator_claims: this.txFromJSON<Result<readonly [Array<u64>, u32]>>,
         get_pending_oracle: this.txFromJSON<Option<PendingOracle>>,

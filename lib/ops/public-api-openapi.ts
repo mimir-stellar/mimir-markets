@@ -1884,7 +1884,7 @@ export function buildPublicOpenApiDocument(): YamlValue {
             name: "cursor",
             in: "query",
             required: false,
-            description: "Pass the opaque nextCursor from the previous page with the same filters and sort. Legacy positive integer claim IDs are accepted only for newest. Invalid or mismatched cursors return 400. Restart pagination if using a pre-upgrade cursor for updated or expiring.",
+            description: "Pass the opaque nextCursor from the previous page with the same filters and sort. Legacy positive integer claim IDs are accepted only for newest. Invalid or mismatched cursors return 400. Restart pagination if using a pre-upgrade cursor for updated or expiring. Repeating `cursor` with conflicting values is rejected with 400 `invalid_request` and a field-level error on `cursor`.",
             schema: { type: "string" },
           },
           {
