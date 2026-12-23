@@ -1,6 +1,6 @@
 //! Claim lifecycle: create, challenge, cancel.
 
-use soroban_sdk::{Address, Env, String, Vec};
+use soroban_sdk::{Address, BytesN, Env, String, Vec};
 
 use crate::claim_history;
 use crate::escrow;
@@ -33,6 +33,19 @@ pub fn get_claim_statement(env: &Env, claim_id: u64) -> Result<ClaimStatement, E
         deadline: claim.deadline,
         digest,
     })
+}
+
+/// v2 statement digest: the v1 digest bound to this contract, the network and
+/// the claim id. An unknown id fails with `ClaimNotFound`.
+pub fn get_claim_statement_digest_v2(env: &Env, claim_id: u64) -> Result<BytesN<32>, Error> {
+    let statement = get_claim_statement(env, claim_id)?;
+    Ok(util::claim_statement_digest_v2(
+        env,
+        &env.ledger().network_id(),
+        &env.current_contract_address(),
+        claim_id,
+        &statement.digest,
+    ))
 }
 
 pub fn create_claim(env: &Env, creator: Address, params: CreateParams) -> Result<u64, Error> {

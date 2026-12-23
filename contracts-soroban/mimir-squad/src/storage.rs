@@ -13,6 +13,7 @@ pub enum DataKey {
     FeeRecipient,
     PendingOracle,
     PendingFeeRecipient,
+    Paused,
     MarketCount,
     AccruedFees,
     Market(u64),
@@ -30,8 +31,20 @@ pub enum DataKey {
     Participants(u64, u32),
 }
 
-const BUMP_THRESHOLD: u32 = 120_960;
-const BUMP_EXTEND: u32 = 518_400;
+/// Persistent entries are bumped to roughly 30 days of ledgers on touch so an
+/// open market cannot be archived out from under its participants.
+pub(crate) const BUMP_THRESHOLD: u32 = 120_960;
+/// Extend-to target (in ledgers) when bumping TTLs. ~30 days at 5s/ledger.
+pub(crate) const BUMP_EXTEND: u32 = 518_400;
+
+/// Extend the instance TTL on state-changing entry points so contract config
+/// (owner/oracle/USDC/fee recipient/timelocks/accrued fees) does not archive
+/// while markets remain active. Read-only views must not call this.
+pub fn extend_instance_ttl(env: &Env) {
+    env.storage()
+        .instance()
+        .extend_ttl(BUMP_THRESHOLD, BUMP_EXTEND);
+}
 
 // ── Config ───────────────────────────────────────────────────────────────────
 
@@ -109,6 +122,17 @@ pub fn clear_pending_fee_recipient(env: &Env) {
     env.storage().instance().remove(&DataKey::PendingFeeRecipient);
 }
 
+pub fn is_paused(env: &Env) -> bool {
+    env.storage()
+        .instance()
+        .get(&DataKey::Paused)
+        .unwrap_or(false)
+}
+
+pub fn set_paused(env: &Env, paused: bool) {
+    env.storage().instance().set(&DataKey::Paused, &paused);
+}
+
 // ── Counters ─────────────────────────────────────────────────────────────────
 
 pub fn market_count(env: &Env) -> u64 {
@@ -172,10 +196,7 @@ pub fn set_market(env: &Env, id: u64, market: &Market) {
 // ── Deposits & claims ────────────────────────────────────────────────────────
 
 pub fn deposit_of(env: &Env, id: u64, side: u32, who: &Address) -> i128 {
-    env.storage()
-        .persistent()
-        .get(&DataKey::Deposit(id, side, who.clone()))
-        .unwrap_or(0)
+    read_and_bump(env, &DataKey::Deposit(id, side, who.clone())).unwrap_or(0)
 }
 
 pub fn set_deposit(env: &Env, id: u64, side: u32, who: &Address, value: i128) {
@@ -191,9 +212,17 @@ pub fn set_deposit(env: &Env, id: u64, side: u32, who: &Address, value: i128) {
 }
 
 pub fn has_claimed(env: &Env, id: u64, side: u32, who: &Address) -> bool {
+    read_and_bump::<bool>(env, &DataKey::Claimed(id, side, who.clone())).is_some()
+}
+
+/// Read a persistent entry and, when present, extend its TTL like the other
+/// persistent readers, so a live position cannot archive between deposit and claim.
+fn read_and_bump<V: soroban_sdk::TryFromVal<Env, soroban_sdk::Val>>(env: &Env, key: &DataKey) -> Option<V> {
+    let value = env.storage().persistent().get::<_, V>(key)?;
     env.storage()
         .persistent()
-        .has(&DataKey::Claimed(id, side, who.clone()))
+        .extend_ttl(key, BUMP_THRESHOLD, BUMP_EXTEND);
+    Some(value)
 }
 
 pub fn mark_claimed(env: &Env, id: u64, side: u32, who: &Address) {
@@ -260,10 +289,7 @@ pub fn remove_participant(env: &Env, id: u64, side: u32, who: &Address) {
 /// Payout settled in the ledger but not delivered yet. Zero means nothing is
 /// parked, and writing zero removes the entry rather than storing a zero.
 pub fn payout_of(env: &Env, id: u64, side: u32, who: &Address) -> i128 {
-    env.storage()
-        .persistent()
-        .get(&DataKey::Payout(id, side, who.clone()))
-        .unwrap_or(0)
+    read_and_bump(env, &DataKey::Payout(id, side, who.clone())).unwrap_or(0)
 }
 
 pub fn set_payout(env: &Env, id: u64, side: u32, who: &Address, value: i128) {

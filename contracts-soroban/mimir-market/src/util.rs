@@ -1,7 +1,7 @@
 //! Small helpers: string hashing, statement digests, metadata bounds, and
 //! string equality.
 
-use soroban_sdk::{Bytes, BytesN, Env, String};
+use soroban_sdk::{xdr::ToXdr, Address, Bytes, BytesN, Env, String};
 
 use crate::types::{
     Claim, ClaimState, CreateParams, Error, MAX_CLAIM_METADATA_BYTES, MAX_INVITE_KEY_BYTES, MAX_METADATA_BYTES,
@@ -60,6 +60,43 @@ pub fn claim_statement_digest(
     preimage.append(&question_bytes);
     preimage.append(&Bytes::from(source_commitment.clone()));
     preimage.extend_from_slice(&deadline.to_be_bytes());
+    env.crypto().sha256(&preimage).to_bytes()
+}
+
+/// Domain separator for the v2 claim-statement digest. See
+/// [`claim_statement_digest_v2`].
+pub const CLAIM_STATEMENT_DOMAIN_V2: &[u8] = b"mimir.claim.statement.v2\0";
+
+/// SHA-256 binding the v1 statement digest to one deployment and one claim
+/// (domain v2), so identical statements on different claims, contracts or
+/// networks never share a digest.
+///
+/// Exact preimage, in order:
+///
+/// ```text
+/// CLAIM_STATEMENT_DOMAIN_V2                  // 25 bytes, NUL-terminated
+/// || network_id                               // 32 bytes (SHA-256 of the network passphrase)
+/// || u32_be(contract_address_xdr.len())       // 4 bytes
+/// || contract_address_xdr                     // XDR-encoded ScAddress of this contract
+/// || u64_be(claim_id)                         // 8 bytes
+/// || v1_digest                                // 32 bytes, see `claim_statement_digest`
+/// ```
+///
+/// The v1 digest is unchanged; v2 is an additional, stricter commitment.
+pub fn claim_statement_digest_v2(
+    env: &Env,
+    network_id: &BytesN<32>,
+    contract: &Address,
+    claim_id: u64,
+    v1_digest: &BytesN<32>,
+) -> BytesN<32> {
+    let contract_xdr = contract.clone().to_xdr(env);
+    let mut preimage = Bytes::from_slice(env, CLAIM_STATEMENT_DOMAIN_V2);
+    preimage.append(&Bytes::from(network_id.clone()));
+    preimage.extend_from_slice(&contract_xdr.len().to_be_bytes());
+    preimage.append(&contract_xdr);
+    preimage.extend_from_slice(&claim_id.to_be_bytes());
+    preimage.append(&Bytes::from(v1_digest.clone()));
     env.crypto().sha256(&preimage).to_bytes()
 }
 

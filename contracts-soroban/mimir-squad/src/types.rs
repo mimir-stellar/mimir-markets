@@ -32,7 +32,9 @@ pub const MAX_BATCH_SIZE: u32 = 50;
 /// Maximum number of entitlement records returned by `get_entitlements_page` in
 /// a single call. A page is refused rather than truncated when `limit` exceeds
 /// this, so a caller always knows the window it asked for was served whole.
-pub const MAX_ENTITLEMENT_PAGE: u32 = 50;
+/// Each record reads two ledger entries (deposit, claimed flag), so a full page
+/// must stay well under the network's 100-entry footprint limit per invocation.
+pub const MAX_ENTITLEMENT_PAGE: u32 = 40;
 
 /// Upper bound on the byte length of a market question.
 ///
@@ -340,4 +342,8 @@ pub enum Error {
     /// `get_entitlements_page` was called with a `limit` above
     /// [`MAX_ENTITLEMENT_PAGE`]. Refused before reading any entitlement.
     PageTooLarge = 41,
+    /// `create_market` or `deposit` was called while the squad contract is
+    /// paused. Withdrawals and claims remain open so committed funds are never
+    /// stranded.
+    Paused = 42,
 }

@@ -87,6 +87,31 @@ export interface ChallengerRow {
   potential_payout: number;
 }
 
+export type ClaimOrder = "id_desc" | "updated_desc" | "deadline_asc" | "deadline_desc";
+export type ClaimKeysetCursor = { key: number; id: number };
+
+export function claimCursorPosition(
+  row: Pick<ClaimRow, "id" | "updated_at" | "deadline">,
+  order: ClaimOrder = "id_desc",
+): ClaimKeysetCursor {
+  return { key: order === "updated_desc" ? row.updated_at : order === "id_desc" ? row.id : row.deadline, id: row.id };
+}
+
+export function claimCursorPredicate(order: ClaimOrder, cursor: number | ClaimKeysetCursor): { sql: string; args: number[] } {
+  const id = typeof cursor === "number" ? cursor : cursor.id;
+  if (!Number.isSafeInteger(id) || id <= 0) throw new Error("Invalid claim cursor ID");
+  if (order === "id_desc") {
+    if (typeof cursor !== "number" && cursor.key !== id) throw new Error("Invalid claim cursor key");
+    return { sql: "id < ?", args: [id] };
+  }
+  if (typeof cursor === "number" || !Number.isSafeInteger(cursor.key) || cursor.key < 0) {
+    throw new Error("A sort key is required for this claim cursor");
+  }
+  const column = order === "updated_desc" ? "updated_at" : "deadline";
+  const op = order === "deadline_asc" ? ">" : "<";
+  return { sql: `(${column} ${op} ? OR (${column} = ? AND id < ?))`, args: [cursor.key, cursor.key, id] };
+}
+
 export interface ClaimFilters {
   ids?: number[];
   creator?: string;
@@ -96,8 +121,8 @@ export interface ClaimFilters {
   visibility?: string;
   isFinal?: boolean;
   limit?: number;
-  cursor?: number;
-  orderBy?: "id_desc" | "updated_desc" | "deadline_asc" | "deadline_desc";
+  cursor?: number | ClaimKeysetCursor;
+  orderBy?: ClaimOrder;
 }
 
 export interface ChallengeOpportunityRow {
@@ -1155,12 +1180,14 @@ export async function getClaimsByFilter(filters: ClaimFilters = {}): Promise<Cla
       break;
     case "id_desc":
     default:
-      if (typeof filters.cursor === "number") {
-        clauses.push("id < ?");
-        args.push(filters.cursor);
-      }
       orderBy = "ORDER BY id DESC";
       break;
+  }
+
+  if (filters.cursor !== undefined) {
+    const predicate = claimCursorPredicate(filters.orderBy ?? "id_desc", filters.cursor);
+    clauses.push(predicate.sql);
+    args.push(...predicate.args);
   }
 
   const limitClause =

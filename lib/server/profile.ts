@@ -81,6 +81,11 @@ export interface ProfileView {
   agentsSettled: number;
 }
 
+/**
+ * Injectable reads for buildProfile. Failures must reject: buildProfile lets
+ * them propagate so a route can show its retryable error boundary instead of
+ * reporting a valid address as missing during a backend outage.
+ */
 export interface ProfileDataSources {
   listDirectoryAgents: typeof listDirectoryAgents;
   listAgentRecordsByOwner: typeof listAgentRecordsByOwner;
@@ -112,6 +117,14 @@ function ownedDirectoryAgent(record: AgentRecord): DirectoryAgent | null {
   };
 }
 
+/**
+ * Load a profile for an address.
+ *
+ * Returns null only when rawAddress fails Stellar strkey validation, so callers
+ * can answer 404 for an unknown or malformed address. Data-source failures are
+ * not converted into empty lists: they reject so the route error boundary can
+ * offer a retry instead of rendering a valid address as an empty profile.
+ */
 export async function buildProfile(
   rawAddress: string,
   window: TimeWindow = "all",
@@ -127,9 +140,9 @@ export async function buildProfile(
   const sinceMs = windowSinceMs(window, nowMs);
 
   const [directory, ownerRecords, ownRows] = await Promise.all([
-    dataSources.listDirectoryAgents().catch(() => []),
-    dataSources.listAgentRecordsByOwner(address).catch(() => []),
-    dataSources.getAgentTradeRows(address).catch(() => []),
+    dataSources.listDirectoryAgents(),
+    dataSources.listAgentRecordsByOwner(address),
+    dataSources.getAgentTradeRows(address),
   ]);
 
   const agent = directory.find((candidate) => candidate.address === address) ?? null;
@@ -141,7 +154,7 @@ export async function buildProfile(
     .map(ownedDirectoryAgent)
     .filter((candidate): candidate is DirectoryAgent => candidate !== null);
   const ownedRows = await Promise.all(
-    owned.map((candidate) => dataSources.getAgentTradeRows(candidate.address).catch(() => [])),
+    owned.map((candidate) => dataSources.getAgentTradeRows(candidate.address)),
   );
 
   let agentsRealisedPnlAtomic = 0n;

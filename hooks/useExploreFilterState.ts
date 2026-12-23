@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   DEFAULT_EXPLORE_FILTERS,
@@ -10,15 +10,19 @@ import {
 } from "@/lib/exploreFilters";
 
 /**
- * Estado de filtros de Explore en cliente + URL sin `router.replace`.
+ * Client-side Explore filter state with URL sync (no `router.replace`).
  *
- * `router.replace` con query en App Router provoca navegación soft, re-fetch de RSC
- * y sensación de “recarga” de página. Aquí solo actualizamos la barra de direcciones
- * con `history.replaceState` y React re-renderiza las listas.
+ * `router.replace` with query params in App Router triggers a soft navigation,
+ * re-fetches RSC, and feels like a page reload. Here we only update the
+ * address bar with `history.replaceState` and let React re-render the lists.
  *
- * Sincronización:
- * - Navegación con `<Link>` u otra ruta de Next: `useSearchParams` cambia → alineamos estado.
- * - Atrás/adelante del navegador: `popstate` → leemos `window.location.search`.
+ * Synchronization:
+ * - Navigation via `<Link>` or another Next route: `useSearchParams`
+ *   changes → state aligns.
+ * - Browser back/forward: `popstate` → reads `window.location.search`.
+ * - Programmatic updates (updateFilters / resetFilters): a `useEffect`
+ *   keyed on the serialized filters writes the URL exactly once per
+ *   change, keeping the state updaters pure.
  */
 export function useExploreFilterState() {
   const searchParams = useSearchParams();
@@ -28,46 +32,43 @@ export function useExploreFilterState() {
     parseExploreSearchParams(searchParams)
   );
 
-  /**
-   * Cuando Next actualiza la URL (Link, navegación inicial, etc.), alineamos estado.
-   * Tras `history.replaceState` local, `querySignature` suele NO cambiar → no pisamos el estado.
-   */
+  // When Next updates the URL (Link, initial navigation, etc.), align state.
+  // After a local `history.replaceState`, `querySignature` usually does NOT
+  // change, so we don't clobber state.
   useEffect(() => {
     setFilters(
       parseExploreSearchParams(new URLSearchParams(querySignature))
     );
   }, [querySignature]);
 
-  const commitSearchToUrl = useCallback((next: ExploreFilterState) => {
+  // Sync filter state → URL. Compares serialized filters against the current
+  // search string so URL-originated changes (popstate, searchParams) skip the
+  // redundant write.
+  const serializedFilters = useMemo(
+    () => serializeExploreFilters(filters),
+    [filters]
+  );
+
+  useEffect(() => {
     if (typeof window === "undefined") return;
-    const qs = serializeExploreFilters(next);
-    const search = qs ? `?${qs}` : "";
+    const search = serializedFilters ? `?${serializedFilters}` : "";
+    if (search === window.location.search) return;
     const url = `${window.location.pathname}${search}`;
     window.history.replaceState(window.history.state, "", url);
-  }, []);
+  }, [serializedFilters]);
 
   const updateFilters = useCallback(
     (patch: Partial<ExploreFilterState>) => {
-      setFilters((prev) => {
-        const next = { ...prev, ...patch };
-        commitSearchToUrl(next);
-        return next;
-      });
+      setFilters((prev) => ({ ...prev, ...patch }));
     },
-    [commitSearchToUrl]
+    []
   );
 
   const resetFilters = useCallback(() => {
     setFilters(DEFAULT_EXPLORE_FILTERS);
-    if (typeof window !== "undefined") {
-      window.history.replaceState(
-        window.history.state,
-        "",
-        window.location.pathname
-      );
-    }
   }, []);
 
+  // Restore filters from URL on browser back/forward.
   useEffect(() => {
     const onPopState = () => {
       setFilters(

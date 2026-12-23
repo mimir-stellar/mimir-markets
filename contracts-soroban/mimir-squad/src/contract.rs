@@ -113,7 +113,7 @@ impl MimirSquad {
     /// A paginated, read-only window into a market's participant entitlements.
     ///
     /// Returns up to `limit` records starting at `offset` (0-based); `limit = 0`
-    /// returns every remaining record. `limit` above `MAX_ENTITLEMENT_PAGE` is
+    /// returns at most `MAX_ENTITLEMENT_PAGE` records. `limit` above `MAX_ENTITLEMENT_PAGE` is
     /// refused, so one page is always bounded. The roster is ordered `SIDE_A`
     /// entries first, then `SIDE_B`, each in deposit order, and `total` reports
     /// the full roster length so a caller can detect the last page.
@@ -239,6 +239,17 @@ impl MimirSquad {
     /// Apply a queued oracle rotation once its timelock has elapsed.
     pub fn execute_oracle(env: Env) -> Result<(), Error> {
         pool::execute_oracle(&env)
+    }
+
+    /// Pause or unpause new market creation and deposits; the current oracle
+    /// must authorize. Withdrawals and claims remain open while paused.
+    pub fn set_paused(env: Env, paused: bool) -> Result<(), Error> {
+        pool::set_paused(&env, paused)
+    }
+
+    /// Whether new market creation and deposits are currently paused.
+    pub fn is_paused(env: Env) -> bool {
+        storage::is_paused(&env)
     }
 
     pub fn get_pending_oracle(env: Env) -> Option<PendingOracle> {

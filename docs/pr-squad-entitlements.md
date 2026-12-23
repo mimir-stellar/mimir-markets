@@ -19,7 +19,7 @@ Closes #791
 
 | File | Change |
 |------|--------|
-| `types.rs` | Added `ParticipantEntitlement`, `EntitlementPage`, `MAX_ENTITLEMENT_PAGE` (50) and `Error::PageTooLarge` |
+| `types.rs` | Added `ParticipantEntitlement`, `EntitlementPage`, `MAX_ENTITLEMENT_PAGE` (40) and `Error::PageTooLarge` |
 | `storage.rs` | Added the `Participants(market, side)` roster and its append/remove/page accessors |
 | `pool.rs` | Added `entitlements_page`; the roster is maintained by `deposit` (append on a new position) and `withdraw_before_deadline` (remove on a full withdrawal) |
 | `contract.rs` | Added the `get_entitlements_page(market_id, offset, limit)` entry point |
@@ -45,7 +45,8 @@ fn get_entitlements_page(
 
 `ParticipantEntitlement { participant, side, principal, gross, fee, net, claimed }`
 carries exact integer USDC atomic units. Ordering is `SIDE_A` entries first, then
-`SIDE_B`, each side in deposit order. `limit = 0` returns every remaining record;
+`SIDE_B`, each side in deposit order. `limit = 0` returns at most
+`MAX_ENTITLEMENT_PAGE` remaining records so every page stays bounded;
 `limit > MAX_ENTITLEMENT_PAGE` is refused with `PageTooLarge` before any record is
 read.
 

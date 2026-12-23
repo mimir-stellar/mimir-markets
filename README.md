@@ -204,7 +204,7 @@ flowchart LR
     J -. quorum / fallback .-> R
 The product keeps the primitive small: one question, one source, one deadline, and funded sides. The chain stores the funded state; workers handle reading, interpretation, paid council coordination, and the final settlement transaction.
 
-The canonical claim statement is available from `get_claim_statement` (aliased as `export_claim_statement`); `get_claim_statement_digest` returns just the digest. It exports the question, the immutable `context_hash` as `source_commitment`, the deadline, and a version-1 SHA-256 digest. The digest preimage is `b"mimir.claim.statement.v1\0" || u32_be(question byte length) || question UTF-8 bytes || source_commitment (32 bytes) || u64_be(deadline)`. Clients can recompute it from the exported fields; no mutable `resolution_url`, settlement state, or fee data is included.
+The canonical claim statement is available from `get_claim_statement` (aliased as `export_claim_statement`); `get_claim_statement_digest` returns just the digest. It exports the question, the immutable `context_hash` as `source_commitment`, the deadline, and a version-1 SHA-256 digest. The digest preimage is `b"mimir.claim.statement.v1\0" || u32_be(question byte length) || question UTF-8 bytes || source_commitment (32 bytes) || u64_be(deadline)`. Clients can recompute it from the exported fields; no mutable `resolution_url`, settlement state, or fee data is included. `get_claim_statement_digest_v2` additionally binds that v1 digest to one deployment and one claim: `SHA-256(b"mimir.claim.statement.v2\0" || network_id (32 bytes) || u32_be(len) || contract ScAddress XDR || u64_be(claim_id) || v1 digest)`, so identical statements on different claims, contracts or networks never share a v2 digest. The v1 digest is unchanged.
 
 The settlement lifecycle
 mermaid
@@ -709,7 +709,7 @@ Both loaders synthesize their own payments, signatures and Horizon reads on an i
 | LLM layer          | Routed language model layer                                                       | `lib/llm.ts` handles model calls, cooldowns, and fallback routing                                                  |
 | Messaging          | XMTP Browser SDK v7 (`@xmtp/browser-sdk`)                                         | Optional E2E-encrypted chat between creator and challenger before/after settlement                               |
 | Database           | Neon Postgres via `@neondatabase/serverless`                                      | Serverless-friendly driver, works on both Vercel functions and Railway long-running workers                      |
-| i18n               | next-intl (English only today)                                                    | Locale-prefixed routing (`/en/*`) with the plumbing in place; add a locale in `i18n/routing.ts` + `messages/`, then run `npm run check:locales` — see [`docs/LOCALIZATION.md`](docs/LOCALIZATION.md) |
+| i18n               | next-intl (`en`, `es`)                                                            | Locale-prefixed routing (`/en/*`, `/es/*`) with header `LanguageSwitcher`; add a locale in `i18n/routing.ts` + `messages/`, then run `npm run check:locales:strict` — see [`docs/LOCALIZATION.md`](docs/LOCALIZATION.md) |
 | Frontend hosting   | Vercel                                                                            | Native Next.js, `iad1` region, 30s function timeout for /api routes                                              |
 | Worker hosting     | Railway                                                                           | Long-lived processes; `npm run workers` runs the oracle + market-creator + council with auto-restart              |
 
@@ -901,10 +901,13 @@ npm run smoke:browser -- --filter boot       # run only the boot spec
 
 Mimir exposes a public, unauthenticated, privacy-safe operational status endpoint at `/api/health/status` (and an operational status reference on `/api/health`). It provides unified telemetry on deployment state, artifact provenance, capability pause flags, and health alarms without requiring production secrets.
 
+`/api/health` collects its dependency probes (database heartbeat/sync/backlog reads, dependency failure windows, agent balance reads) in parallel under one overall deadline (`HEALTH_PROBE_DEADLINE_MS`, default 2500 ms), so a single hung dependency cannot stall the response. A probe group that misses the deadline is reported as degraded — a `warn` alarm with id `probe.<group>.deadline`, listed in the response's `timedOutProbes` — never as healthy measurements and never as missing-row critical alarms, and the endpoint keeps returning HTTP 200 because a degraded probe is not an outage.
+
 **Core guarantees:**
 - **Chain-first accounting:** Soroban contracts and Stellar ledgers are authoritative for all funds and settlements. The Postgres database is an idempotent read-index projection.
 - **Fail-closed posture:** Missing database configuration, missing contract StrKeys in release mode, or unpinned/corrupted artifact digests elevate the status to `critical` and return HTTP 503, preventing silent bypass of money or deployment controls.
 - **Invariant protection:** In accordance with non-custodial principles, withdrawals (`withdraw`) and audit/read paths (`read_markets`, `read_reasoning`) are strictly non-pausable (`invariant_never_pausable`) under all conditions, even if `MIMIR_PAUSE_ALL=1` or `MIMIR_PAUSE_WITHDRAW=1` is set.
+- **Cached agent balance probes:** `/api/health` serves agent USDC balances from a short-lived in-memory cache (`AGENT_BALANCE_CACHE_TTL_MS = 30s`) so unauthenticated polls do not hit Horizon on every request. The age of each reading is exposed in `measurements.agentBalanceAgesSec`, and if Horizon refreshes fail past the documented staleness bound (`AGENT_BALANCE_MAX_AGE_MS = 300s`), the reported balance falls back to `null` (triggering a critical alarm) while keeping the stale age visible.
 - **Privacy safety:** Zero secrets (`S…` seeds, database passwords, API tokens, user PII) are ever returned.
 - **Clean checkout verification:** Verifiable offline or in CI from a fresh clone without environment secrets:
 
@@ -1036,6 +1039,7 @@ Every env var lives in `.env.example`. Quick reference:
 | `MIMIR_DISABLE_CATEGORY_<ID>`     | ops                      | `1` stops new markets in one category without a deploy                              |
 | `SPEND_PERMISSION_SPENDER`        | agent API                | Mimir's spender (`G…` or `C…`) for BYOA spend permissions; unset means funded actions cannot be delegated |
 | `DATABASE_URL`                    | optional (Neon)          | Read-index cache. Pages that need it fail gracefully if absent                     |
+| `HEALTH_PROBE_DEADLINE_MS`        | optional                 | Overall deadline (ms) bounding `/api/health` dependency probes; default `2500`. A probe group that misses it is reported as a degraded `warn` alarm (`probe.<group>.deadline`) instead of healthy or missing, so the endpoint still answers inside the bound and returns HTTP 200 |
 | `CRON_SECRET`                     | optional                 | Vercel cron shared secret                                                          |
 | `NEXT_PUBLIC_FEATURE_XMTP`        | optional                 | Toggle the XMTP inbox feature                                                      |
 
@@ -1068,6 +1072,7 @@ Every env var lives in `.env.example`. Quick reference:
 | `COUNCIL_POLL_INTERVAL_MS`        | council (worker)         | Cycle interval (default `180000` = 3 min)                                           |
 | `COUNCIL_MAX_CLAIMS`              | council (worker)         | Max claims per cycle, deadline-sorted (default 1). Raise only with paid quota.     |
 | `COUNCIL_DECISION_DELAY_MS`       | council (worker)         | Delay between persona decisions/stakes; default `30000`                            |
+| `COUNCIL_PERSONA_DEADLINE_MS`     | council (worker)         | Per-persona deadline for peer reads + evaluation in ms; default `120000` (`0` = off) |
 | `COUNCIL_LLM_THROTTLE_MS`         | council (worker)         | Min ms between LLM calls (default 8000)                                             |
 | `COUNCIL_PEER_READS`              | council (worker)         | `1` lets personas buy other personas' reasoning over x402 before deciding          |
 | `COUNCIL_PEER_READS_PER_PERSONA`  | council (worker)         | Peer reads bought before each persona decision; default `2`                         |
