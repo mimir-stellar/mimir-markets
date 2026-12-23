@@ -15,6 +15,8 @@ export interface CursorFilters {
   states?: string[];
   creator?: string;
   sort?: string;
+  /** Active read-index generation + projection version; a rebuild invalidates cursors (#870). */
+  projectionGeneration?: string;
 }
 
 function cursorSecret(): string {
@@ -28,6 +30,7 @@ function cursorQuery(filters: CursorFilters) {
       category: filters.category,
       states: filters.states?.join(","),
       creator: filters.creator,
+      projectionGeneration: filters.projectionGeneration,
     },
   };
 }
