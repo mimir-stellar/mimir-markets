@@ -392,16 +392,28 @@ test("GET /api/proposals/review/history supports filtering by decision, reasonCo
   assert.equal(byReasonBody.history[0].proposalId, "p-2");
 });
 
-test("rejects invalid decision and reasonCode parameters with 400", async () => {
+test("rejects invalid decision and reasonCode parameters with standard apiError without echoing raw input", async () => {
   reset();
   const { GET } = await import("../../app/api/proposals/review/history/route");
   const { POST } = await import("../../app/api/proposals/review/route");
 
-  const badDecision = await GET(makeRequest("http://localhost/api/proposals/review/history?decision=bogus"));
+  const badDecision = await GET(makeRequest("http://localhost/api/proposals/review/history?decision=bogus_raw_sentinel"));
   assert.equal(badDecision.status, 400);
+  const badDecisionText = await badDecision.text();
+  assert.equal(badDecisionText.includes("bogus_raw_sentinel"), false);
+  const badDecisionBody = JSON.parse(badDecisionText);
+  assert.equal(badDecisionBody.error.code, "invalid_request");
+  assert.equal(badDecisionBody.error.field, "decision");
+  assert.equal(badDecisionBody.error.retryable, false);
 
-  const badReason = await GET(makeRequest("http://localhost/api/proposals/review/history?reasonCode=NOT_A_CODE"));
+  const badReason = await GET(makeRequest("http://localhost/api/proposals/review/history?reasonCode=NOT_A_CODE_SENTINEL"));
   assert.equal(badReason.status, 400);
+  const badReasonText = await badReason.text();
+  assert.equal(badReasonText.includes("NOT_A_CODE_SENTINEL"), false);
+  const badReasonBody = JSON.parse(badReasonText);
+  assert.equal(badReasonBody.error.code, "invalid_request");
+  assert.equal(badReasonBody.error.field, "reasonCode");
+  assert.equal(badReasonBody.error.retryable, false);
 
   const badPostReason = await POST(
     makeRequest(
@@ -420,7 +432,50 @@ test("rejects invalid decision and reasonCode parameters with 400", async () => 
   assert.equal(badPostReason.status, 400);
 });
 
-test("handles DB errors without leaking internal details and returns 503 when unconfigured", async () => {
+test("rejects fractional, exponent, non-canonical, and out-of-range limit/offset parameters with standard apiError", async () => {
+  reset();
+  const { GET } = await import("../../app/api/proposals/review/history/route");
+
+  const invalidLimits = ["", "0", "-5", "1.5", "1e2", "01", "201", "10abc", "NaN", "Infinity"];
+  for (const raw of invalidLimits) {
+    const res = await GET(
+      makeRequest(`http://localhost/api/proposals/review/history?limit=${encodeURIComponent(raw)}`),
+    );
+    assert.equal(res.status, 400, `expected 400 for limit=${JSON.stringify(raw)}`);
+    const text = await res.text();
+    if (raw.length > 2) {
+      assert.equal(text.includes(raw), false, `must not echo raw limit=${raw}`);
+    }
+    const body = JSON.parse(text);
+    assert.equal(body.error.code, "invalid_request");
+    assert.equal(body.error.field, "limit");
+    assert.equal(body.error.retryable, false);
+  }
+
+  const invalidOffsets = ["", "-1", "0.5", "1e3", "01", "10001", "5xyz"];
+  for (const raw of invalidOffsets) {
+    const res = await GET(
+      makeRequest(`http://localhost/api/proposals/review/history?offset=${encodeURIComponent(raw)}`),
+    );
+    assert.equal(res.status, 400, `expected 400 for offset=${JSON.stringify(raw)}`);
+    const text = await res.text();
+    if (raw.length > 2) {
+      assert.equal(text.includes(raw), false, `must not echo raw offset=${raw}`);
+    }
+    const body = JSON.parse(text);
+    assert.equal(body.error.code, "invalid_request");
+    assert.equal(body.error.field, "offset");
+    assert.equal(body.error.retryable, false);
+  }
+
+  // Exact upper/lower valid boundaries must succeed
+  const okMin = await GET(makeRequest("http://localhost/api/proposals/review/history?limit=1&offset=0"));
+  assert.equal(okMin.status, 200);
+  const okMax = await GET(makeRequest("http://localhost/api/proposals/review/history?limit=200&offset=10000"));
+  assert.equal(okMax.status, 200);
+});
+
+test("handles DB errors without leaking internal details and returns standard apiError 503 when unconfigured", async () => {
   reset();
   const { GET } = await import("../../app/api/proposals/review/history/route");
 
@@ -429,9 +484,41 @@ test("handles DB errors without leaking internal details and returns 503 when un
   assert.equal(errRes.status, 500);
   const errText = await errRes.text();
   assert.equal(errText.includes("secret-host.internal"), false);
+  const errBody = JSON.parse(errText);
+  assert.equal(errBody.error.code, "internal_error");
+  assert.equal(errBody.error.retryable, true);
 
   forceDbError = false;
   delete process.env.DATABASE_URL;
   const unconfiguredRes = await GET(makeRequest("http://localhost/api/proposals/review/history"));
   assert.equal(unconfiguredRes.status, 503);
+  const unconfiguredBody = await unconfiguredRes.json();
+  assert.equal(unconfiguredBody.error.code, "upstream_unavailable");
+  assert.equal(unconfiguredBody.error.retryable, true);
+});
+
+test("enforces public_read rate limit with standard 429 apiError response", async () => {
+  reset();
+  const { GET } = await import("../../app/api/proposals/review/history/route");
+  const { DEFAULT_RULES } = await import("../../lib/api/rate-limit");
+
+  const ipLimit = DEFAULT_RULES.find((r) => r.dimension === "ip")?.limit ?? 60;
+  let rateLimitedRes: Response | null = null;
+
+  for (let i = 0; i <= ipLimit + 2; i += 1) {
+    const req = new Request("http://localhost/api/proposals/review/history?limit=1", {
+      method: "GET",
+      headers: { "x-forwarded-for": "198.51.100.77" },
+    }) as unknown as NextRequest;
+    const res = await GET(req);
+    if (res.status === 429) {
+      rateLimitedRes = res;
+      break;
+    }
+  }
+
+  assert.ok(rateLimitedRes, "expected public_read rate limit to trigger 429");
+  const body = await rateLimitedRes.json();
+  assert.equal(body.error.code, "rate_limited");
+  assert.equal(body.error.retryable, true);
 });

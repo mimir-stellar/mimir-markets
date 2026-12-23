@@ -53,8 +53,10 @@ Query parameters:
 - `proposalId` (optional) — filter by proposal ID.
 - `decision` (optional) — one of `accepted`, `rejected`, `superseded`, `expired`.
 - `reasonCode` (optional) — one of the stable reason codes above.
-- `limit` (optional, default `50`, clamped to `1..200`).
-- `offset` (optional, default `0`).
+- `limit` (optional, default `50`): canonical base-10 integer in `1..200`. Non-canonical values (fractional, exponent, leading zeros, whitespace) or out-of-range values return `400` (`invalid_request`) instead of clamping.
+- `offset` (optional, default `0`): canonical base-10 integer in `0..10000`. Non-canonical or out-of-range values return `400` (`invalid_request`).
+
+All error responses (`400`, `429`, `500`, `503`) use the standard `apiError` envelope (`{ error: { code, message, retryable, field? } }`) and never echo raw query parameter input. The endpoint enforces the `public_read` rate-limit tier.
 
 Response:
 
