@@ -166,7 +166,7 @@ export async function gatherCouncilPreflight(args: {
   /** Override transport for tests. */
   fetchWithBudgetFn?: typeof fetchWithBudget;
 }): Promise<CouncilPreflightResult> {
-  const fetch = args.fetchWithBudgetFn ?? fetchWithBudget;
+  const fetchPaid = args.fetchWithBudgetFn ?? fetchWithBudget;
   const capUnits = usdcToUnits(args.capUsdc ?? 0.005);
   const personas = selectedPersonas(args.personaCsv);
   const opinions: CouncilPreflightOpinion[] = [];
@@ -177,7 +177,7 @@ export async function gatherCouncilPreflight(args: {
     try {
       // Trace header alongside the payment headers: a preflight panel read and the
       // creator cycle that paid for it are one trace. Inert to the x402 proof.
-      const result = await fetch(url, args.payer, capUnits, {
+      const result = await fetchPaid(url, args.payer, capUnits, {
         method: "POST",
         headers: { "content-type": "application/json", ...outboundTraceHeaders() },
         body: JSON.stringify(args.candidate),

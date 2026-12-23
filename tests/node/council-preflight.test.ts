@@ -21,14 +21,14 @@ test("parsePreflightOpinion: valid reply", () => {
     confidence: 90,
     reasoning: "looks good",
     dimensions: { resolutionClarity: 85, sourceIndependence: 80 },
-    suggestedMode: "pari-mutuel",
+    suggestedMode: "pool",
   }, 1000n);
   assert.ok(op);
   assert.equal(op.decision, "open");
   assert.equal(op.score, 82);
   assert.equal(op.confidence, 90);
   assert.equal(op.dimensionScores.resolutionClarity, 85);
-  assert.equal(op.suggestedMode, "pari-mutuel");
+  assert.equal(op.suggestedMode, "pool");
   assert.equal(op.pricePaidUnits, "1000");
 });
 
@@ -57,7 +57,7 @@ test("gatherCouncilPreflight: spend cap path aborts over-budget", async () => {
   const PRICE = 10_000n;
   const fetch: typeof fetchWithBudget = async (_url, _wallet, capUnits) => {
     if (PRICE > capUnits) throw new Error(`quote ${PRICE} exceeds budget ${capUnits}`);
-    return { response: fakeResponse(200, { score: 70, decision: "open", confidence: 80 }), payment: { priceUnits: PRICE } };
+    return { response: fakeResponse(200, { score: 70, decision: "open", confidence: 80 }), payment: { priceUnits: PRICE, txHash: "test-tx" } };
   };
   // cap below price -> transport throws -> persona abstains
   const result = await gatherCouncilPreflight({
