@@ -1,4 +1,6 @@
 import "./globals.css";
+import { getLocale } from "next-intl/server";
+import { resolveServerDocumentLang } from "@/i18n/routing";
 import { fontDisplay, fontBody, fontMono } from "@/lib/fonts";
 import { WalletProvider } from "@/lib/wallet";
 import { XmtpProvider } from "@/lib/xmtp/XmtpProvider";
@@ -6,13 +8,16 @@ import { Toaster } from "sonner";
 import NextTopLoader from "nextjs-toploader";
 import { buildThemeBootstrapScript } from "@/lib/theme-bootstrap";
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  const lang = await resolveServerDocumentLang(getLocale);
+
   return (
     <html
+      lang={lang}
       className={`${fontDisplay.variable} ${fontBody.variable} ${fontMono.variable}`}
     >
       <head>
