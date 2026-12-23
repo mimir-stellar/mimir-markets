@@ -132,7 +132,8 @@ Import **`XmtpProvider` and `useXmtp`** from `@/lib/xmtp/XmtpProvider` (not from
 | Deliverable | Location |
 |-------------|----------|
 | Local identity signer | [`lib/xmtp/signer.ts`](../lib/xmtp/signer.ts) — `createXmtpSignerFromIdentity(identity)`, over the internal-only identity in [`lib/xmtp/identity.ts`](../lib/xmtp/identity.ts) |
-| Typed errors | `XmtpSignerError` (`rejected`, `invalid_address`, `invalid_signature`, `unknown`) |
+| Typed errors | `XmtpSignerError` (`rejected`, `unsupported_wallet`, `invalid_address`, `unknown`); wallet failures map through `toXmtpSignerError` |
+| Signer error tests | [`tests/node/xmtp-signer-error.test.ts`](../tests/node/xmtp-signer-error.test.ts) — decline, unsupported wallet, unknown shapes, and missing-account signer creation |
 | Test utilities | `utf8MessageToHexData`, `hexSignatureToUint8Array` |
 
 **Technical details** — these describe the shape *XMTP's own protocol* demands, which is why the identity in 3.1 exists. None of it is a Mimir address and none of it reaches a Mimir contract.

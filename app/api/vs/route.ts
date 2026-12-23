@@ -3,7 +3,13 @@ import { NextResponse } from "next/server";
 import { apiError, type ApiErrorResult } from "@/lib/api/errors";
 import { clientIpFrom } from "@/lib/api/origin";
 import { CATEGORIES } from "@/lib/constants";
-import { getVsFeedSnapshot, type VsFeedOptions, type VsSort } from "@/lib/server/vs-index";
+import {
+  getActiveReadIndexGeneration,
+  getVsFeedSnapshot,
+  type VsFeedOptions,
+  type VsSort,
+} from "@/lib/server/vs-index";
+import { CURRENT_PROJECTION_GENERATION } from "@/lib/vs-freshness";
 import { VS_CACHE_HEADERS } from "@/lib/server/vs-cache";
 import { decodeCursor, encodeCursor, type CursorFilters } from "@/lib/api/cursor";
 
@@ -162,9 +168,14 @@ export async function GET(request: Request) {
     if (!bounds.ok) {
       return NextResponse.json(bounds.error.body, { status: bounds.error.status, headers: bounds.error.headers });
     }
-    // Bind the cursor to the normalized filter selection: a cursor issued for one
-    // sort or filter set cannot be replayed against another.
-    const filters: CursorFilters = { category, states, creator, sort };
+    // Bind the cursor to the normalized filter selection and the active projection
+    // generation: a cursor issued for one sort/filter set, or before a read-index
+    // rebuild, cannot be replayed and silently mix two snapshots.
+    const activeGeneration = await getActiveReadIndexGeneration().catch(() => null);
+    const projectionGeneration = activeGeneration?.generationId
+      ? `${activeGeneration.generationId}:${CURRENT_PROJECTION_GENERATION}`
+      : String(CURRENT_PROJECTION_GENERATION);
+    const filters: CursorFilters = { category, states, creator, sort, projectionGeneration };
     const decoded = decodeCursor(cursor, filters);
     if (decoded.kind === "error") {
       return NextResponse.json(decoded.error.body, { status: decoded.error.status, headers: decoded.error.headers });

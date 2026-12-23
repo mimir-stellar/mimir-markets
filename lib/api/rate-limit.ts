@@ -21,6 +21,9 @@
  * whose job is stopping runaway loops rather than metering billing.
  */
 
+import { redactErrorMessage } from "../migrations/types";
+import { sanitizeErrorText } from "../ops/trace";
+
 export type LimitDimension = "ip" | "wallet" | "agent" | "route";
 
 export interface LimitRule {
@@ -52,12 +55,28 @@ export interface BucketState {
   windowStartedAt: number;
 }
 
+export interface ConsumeResult {
+  allowed: boolean;
+  count: number;
+  windowStartedAt: number;
+}
+
+export interface RateLimitStoreStatus {
+  configured: "memory" | "postgres";
+  active: "memory" | "postgres";
+  /** Redacted error message when `RATE_LIMIT_STORE=postgres` failed to load. */
+  fallbackError?: string;
+}
+
 /**
  * Pluggable backing store for rate-limit windows.
  *
  * The default is in-memory (per-process), which is fine for a single instance
  * but leaks the effective limit across serverless instances. A Postgres-backed
- * store can be enabled via env flag to share counts across instances.
+ * store can be enabled via `RATE_LIMIT_STORE=postgres` to share counts across
+ * instances. Stores that implement `tryConsume` perform an atomic
+ * check-and-increment per bucket; legacy stores with only `peek`/`increment`
+ * remain supported.
  */
 export interface RateLimitStore {
   /** Read a bucket without consuming. Returns null when absent or expired. */
@@ -66,6 +85,10 @@ export interface RateLimitStore {
   increment(key: string, windowMs: number, now: number): Promise<BucketState>;
   /** Drop expired windows. */
   prune(now: number): Promise<number>;
+  /** Atomically check limit and increment if below limit. Refused requests are not charged. */
+  tryConsume?(key: string, windowMs: number, limit: number, now: number): Promise<ConsumeResult>;
+  /** Roll back one consumed slot when a later bucket in the same request refuses. */
+  release?(key: string, windowMs: number, windowStartedAt: number): Promise<void>;
 }
 
 /**
@@ -173,6 +196,37 @@ class InMemoryStore implements RateLimitStore {
     return { count: b.count, windowStartedAt: b.windowStartedAt };
   }
 
+  async tryConsume(key: string, windowMs: number, limit: number, now: number): Promise<ConsumeResult> {
+    if (limit <= 0) {
+      const b = buckets.get(key);
+      const windowStartedAt = b && now - b.windowStartedAt < windowMs ? b.windowStartedAt : now;
+      return { allowed: false, count: b && now - b.windowStartedAt < windowMs ? b.count : 0, windowStartedAt };
+    }
+    const b = buckets.get(key);
+    if (!b || now - b.windowStartedAt >= windowMs) {
+      const fresh = { count: 1, windowStartedAt: now, windowMs };
+      buckets.set(key, fresh);
+      enforceBucketBound(now);
+      return { allowed: true, count: fresh.count, windowStartedAt: fresh.windowStartedAt };
+    }
+    if (b.count >= limit) {
+      return { allowed: false, count: b.count, windowStartedAt: b.windowStartedAt };
+    }
+    b.count += 1;
+    enforceBucketBound(now);
+    return { allowed: true, count: b.count, windowStartedAt: b.windowStartedAt };
+  }
+
+  async release(key: string, _windowMs: number, windowStartedAt: number): Promise<void> {
+    const b = buckets.get(key);
+    if (!b || b.windowStartedAt !== windowStartedAt) return;
+    if (b.count <= 1) {
+      buckets.delete(key);
+    } else {
+      b.count -= 1;
+    }
+  }
+
   async prune(now: number): Promise<number> {
     let removed = 0;
     for (const [key, b] of buckets) {
@@ -187,33 +241,92 @@ class InMemoryStore implements RateLimitStore {
 
 export const inMemoryStore: RateLimitStore = new InMemoryStore();
 
-/** Test seam: swap the active store (pass undefined to restore the default). */
+type PostgresStoreLoader = () => Promise<RateLimitStore>;
+
+const defaultPostgresStoreLoader: PostgresStoreLoader = async () => {
+  const mod = await import("@/lib/server/rate-limit-postgres");
+  return mod.postgresRateLimitStore;
+};
+
+let activeStore: RateLimitStore = inMemoryStore;
+let activeStoreIsExplicit = false;
+let postgresStoreLoaded = false;
+let postgresFallbackError: string | undefined;
+let loggedPostgresFallback = false;
+let postgresStoreLoader: PostgresStoreLoader = defaultPostgresStoreLoader;
+
+/** Test seam: swap the active store (pass undefined to restore default resolution). */
 export function setRateLimitStore(store?: RateLimitStore): void {
   activeStore = store ?? inMemoryStore;
   activeStoreIsExplicit = store !== undefined;
+  postgresStoreLoaded = false;
+  postgresFallbackError = undefined;
+  loggedPostgresFallback = false;
+}
+
+/** Test seam: override the lazy Postgres store loader (pass undefined to restore default). */
+export function setPostgresRateLimitLoader(loader?: PostgresStoreLoader): void {
+  postgresStoreLoader = loader ?? defaultPostgresStoreLoader;
+  postgresStoreLoaded = false;
+  postgresFallbackError = undefined;
+  loggedPostgresFallback = false;
+  if (!activeStoreIsExplicit) {
+    activeStore = inMemoryStore;
+  }
 }
 
 export function getRateLimitStore(): RateLimitStore {
   return activeStore;
 }
 
-let activeStore: RateLimitStore = inMemoryStore;
-let activeStoreIsExplicit = false;
+/**
+ * Current rate-limit store status for observability and `/api/health`.
+ * Any `fallbackError` is already redacted before it is stored or returned.
+ */
+export function getRateLimitStoreStatus(): RateLimitStoreStatus {
+  const configured = process.env.RATE_LIMIT_STORE === "postgres" ? "postgres" : "memory";
+  if (configured === "postgres" && postgresStoreLoaded) {
+    return { configured, active: "postgres" };
+  }
+  if (configured === "postgres" && postgresFallbackError !== undefined) {
+    return { configured, active: "memory", fallbackError: postgresFallbackError };
+  }
+  return { configured, active: "memory" };
+}
+
+function redactStoreLoadError(err: unknown): string {
+  return redactErrorMessage(sanitizeErrorText(err));
+}
 
 /**
  * Resolve the active store from env flags on first use. Tests can override
- * via `setRateLimitStore`. The Postgres store is loaded lazily so the default
- * path has no DB import cost.
+ * via `setRateLimitStore` or `setPostgresRateLimitLoader`. The Postgres store
+ * is loaded lazily so the default path has no DB import cost.
+ *
+ * When `RATE_LIMIT_STORE=postgres` fails to load, the failure is logged once
+ * with a redacted error and exposed through `getRateLimitStoreStatus()` for
+ * `/api/health` while falling back to the per-process in-memory store.
  */
 async function resolveStore(): Promise<RateLimitStore> {
   if (activeStoreIsExplicit) return activeStore;
   const flag = process.env.RATE_LIMIT_STORE;
   if (flag !== "postgres") return inMemoryStore;
+  if (postgresStoreLoaded) return activeStore;
   try {
-    const mod = await import("@/lib/server/rate-limit-postgres");
-    activeStore = mod.postgresRateLimitStore;
-  } catch {
+    activeStore = await postgresStoreLoader();
+    postgresStoreLoaded = true;
+    postgresFallbackError = undefined;
+  } catch (err) {
+    const redacted = redactStoreLoadError(err);
+    postgresStoreLoaded = false;
+    postgresFallbackError = redacted;
     activeStore = inMemoryStore;
+    if (!loggedPostgresFallback) {
+      loggedPostgresFallback = true;
+      console.error(
+        `[rate-limit] RATE_LIMIT_STORE=postgres failed to load; falling back to in-memory store: ${redacted}`,
+      );
+    }
   }
   return activeStore;
 }
@@ -224,6 +337,10 @@ async function resolveStore(): Promise<RateLimitStore> {
  * Consumption happens only when the request is ALLOWED. Charging a refused request
  * would let a caller who is already over the limit keep pushing the window
  * forward, so a single burst could lock a key out indefinitely.
+ *
+ * Stores implementing `tryConsume` perform an atomic check-and-increment per
+ * bucket; if a later bucket refuses in a multi-bucket call, previously
+ * incremented buckets are released best-effort.
  */
 export async function consume(
   keys: RateLimitKeys,
@@ -237,6 +354,37 @@ export async function consume(
 
   let tightestRemaining = Number.POSITIVE_INFINITY;
 
+  if (store.tryConsume) {
+    const consumed: Array<{ rule: LimitRule; key: string; windowStartedAt: number }> = [];
+    for (const { rule, key } of applicable) {
+      const result = await store.tryConsume(key, rule.windowMs, rule.limit, now);
+      if (!result.allowed) {
+        if (store.release && consumed.length > 0) {
+          await Promise.all(
+            consumed.map((entry) =>
+              store.release!(entry.key, entry.rule.windowMs, entry.windowStartedAt).catch(() => {}),
+            ),
+          );
+        }
+        const resetsAt = result.windowStartedAt + rule.windowMs;
+        return {
+          allowed: false,
+          exceeded: rule.dimension,
+          retryAfterSeconds: Math.max(1, Math.ceil((resetsAt - now) / 1000)),
+          remaining: 0,
+        };
+      }
+      consumed.push({ rule, key, windowStartedAt: result.windowStartedAt });
+      tightestRemaining = Math.min(tightestRemaining, Math.max(0, rule.limit - result.count));
+    }
+
+    return {
+      allowed: true,
+      remaining: tightestRemaining === Number.POSITIVE_INFINITY ? 0 : tightestRemaining,
+    };
+  }
+
+  // Legacy store fallback (stores implementing only peek/increment/prune).
   // First pass: would any bucket be exceeded?
   for (const { rule, key } of applicable) {
     const bucket = await store.peek(key, rule.windowMs, now);

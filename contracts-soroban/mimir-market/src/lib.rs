@@ -76,3 +76,5 @@ mod test_claim_history;
 mod test_fee_liabilities;
 #[cfg(test)]
 mod test_rounding_policy;
+#[cfg(test)]
+mod test_module_declarations;
