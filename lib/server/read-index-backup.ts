@@ -24,6 +24,7 @@ import {
   CACHE_BACKUP_KIND,
   CACHE_BACKUP_SCHEMA_VERSION,
   CACHE_BACKUP_HASH_ALGORITHM,
+  PRIVATE_CLAIM_REDACTION_POLICY_VERSION,
   READ_INDEX_TABLES,
   backupFingerprint,
   computeBackupChecksum,
@@ -378,7 +379,7 @@ export function buildUpsertStatements(name: ReadIndexTableName, rows: BackupRow[
   return upsertStatements(name, rows);
 }
 
-function upsertStatements(name: ReadIndexTableName, rows: BackupRow[]): SqlValue[] {
+export function upsertStatements(name: ReadIndexTableName, rows: BackupRow[]): SqlValue[] {
   const spec = TABLE_SPECS[name];
   const columns = spec.columns;
   const conflictTarget = spec.conflictTarget;
@@ -542,6 +543,7 @@ export function buildBackupSource(overrides: Record<string, unknown> = {}): NonN
     kind: CACHE_BACKUP_KIND,
     schemaVersion: CACHE_BACKUP_SCHEMA_VERSION,
     hashAlgorithm: CACHE_BACKUP_HASH_ALGORITHM,
+    privateClaimRedactionPolicyVersion: PRIVATE_CLAIM_REDACTION_POLICY_VERSION,
     ...overrides,
   };
 }

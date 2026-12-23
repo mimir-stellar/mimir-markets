@@ -13,15 +13,10 @@ pub enum DataKey {
     FeeRecipient,
     PendingOracle,
     PendingFeeRecipient,
+    Paused,
     MarketCount,
     AccruedFees,
     Market(u64),
-    /// (market) -> monotonically increasing revision, bumped only after a successful mutation.
-    Revision(u64),
-    /// Global pause flag. When set, state-mutating entry points that are not
-    /// withdrawals are rejected. Withdrawals (claim, claim_parked_payout)
-    /// MUST remain available while paused.
-    Paused,
     /// (market, side, participant) -> deposited units. Shares equal units.
     Deposit(u64, u32, Address),
     /// (market, side, participant) -> already claimed.
@@ -36,24 +31,20 @@ pub enum DataKey {
     Participants(u64, u32),
 }
 
-const BUMP_THRESHOLD: u32 = 120_960;
-const BUMP_EXTEND: u32 = 518_400;
+/// Persistent entries are bumped to roughly 30 days of ledgers on touch so an
+/// open market cannot be archived out from under its participants.
+pub(crate) const BUMP_THRESHOLD: u32 = 120_960;
+/// Extend-to target (in ledgers) when bumping TTLs. ~30 days at 5s/ledger.
+pub(crate) const BUMP_EXTEND: u32 = 518_400;
 
-/// Storage schema version exposed to indexers. Bump when the layout of any
-/// `DataKey` variant or persisted struct changes incompatibly.
-pub const SCHEMA_VERSION: u32 = 1;
-
-/// Bounded compatibility descriptor returned to indexers so they can decide
-/// whether they understand the on-chain storage layout.
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SchemaDescriptor {
-    pub version: u32,
-    pub min_supported_version: u32,
-    pub name: String,
+/// Extend the instance TTL on state-changing entry points so contract config
+/// (owner/oracle/USDC/fee recipient/timelocks/accrued fees) does not archive
+/// while markets remain active. Read-only views must not call this.
+pub fn extend_instance_ttl(env: &Env) {
+    env.storage()
+        .instance()
+        .extend_ttl(BUMP_THRESHOLD, BUMP_EXTEND);
 }
-
-pub const SCHEMA_NAME: &str = "mimir-squad";
 
 // ── Config ───────────────────────────────────────────────────────────────────
 
@@ -95,41 +86,6 @@ pub fn set_config(env: &Env, usdc: &Address, oracle: &Address, fee_recipient: &A
 pub fn set_oracle(env: &Env, oracle: &Address) {
     env.storage().instance().set(&DataKey::Oracle, oracle);
 }
-
-// ── Pause ────────────────────────────────────────────────────────────────────
-
-/// Returns the schema descriptor for indexers. Clients must reject any
-/// descriptor whose `version` they do not support.
-pub fn schema_descriptor(env: &Env) -> SchemaDescriptor {
-    SchemaDescriptor {
-        version: SCHEMA_VERSION,
-        min_supported_version: SCHEMA_VERSION,
-        name: String::from_str(env, SCHEMA_NAME),
-    }
-}
-
-/// Validates that a required schema version is supported by this contract.
-pub fn check_schema_version(required: u32) -> Result<(), Error> {
-    if required == SCHEMA_VERSION {
-        Ok(())
-    } else {
-        Err(Error::NotInitialized)
-    }
-}
-
-/// Returns true when the contract is paused. Pause only gates non-withdrawal
-/// state mutations; withdrawal paths must not consult this flag.
-pub fn is_paused(env: &Env) -> bool {
-    env.storage()
-        .instance()
-        .get(&DataKey::Paused)
-        .unwrap_or(false)
-}
-
-pub fn set_paused(env: &Env, paused: bool) {
-    env.storage().instance().set(&DataKey::Paused, &paused);
-}
-
 /// How long a queued oracle rotation must wait before it can be executed.
 pub const ORACLE_TIMELOCK_SECONDS: u64 = 86_400;
 
@@ -164,6 +120,17 @@ pub fn set_pending_fee_recipient(env: &Env, pending: &PendingFeeRecipient) {
 
 pub fn clear_pending_fee_recipient(env: &Env) {
     env.storage().instance().remove(&DataKey::PendingFeeRecipient);
+}
+
+pub fn is_paused(env: &Env) -> bool {
+    env.storage()
+        .instance()
+        .get(&DataKey::Paused)
+        .unwrap_or(false)
+}
+
+pub fn set_paused(env: &Env, paused: bool) {
+    env.storage().instance().set(&DataKey::Paused, &paused);
 }
 
 // ── Counters ─────────────────────────────────────────────────────────────────
@@ -226,33 +193,10 @@ pub fn set_market(env: &Env, id: u64, market: &Market) {
         .extend_ttl(&key, BUMP_THRESHOLD, BUMP_EXTEND);
 }
 
-// ── Revisions ────────────────────────────────────────────────────────────────
-
-/// Current squad market revision. Zero when no successful mutation has occurred.
-pub fn revision_of(env: &Env, id: u64) -> u64 {
-    env.storage()
-        .persistent()
-        .get(&DataKey::Revision(id))
-        .unwrap_or(0)
-}
-
-/// Write a revision. Callers must only invoke this after a mutation has succeeded,
-/// so that rejected invocations leave the revision unchanged.
-pub fn set_revision(env: &Env, id: u64, value: u64) {
-    let key = DataKey::Revision(id);
-    env.storage().persistent().set(&key, &value);
-    env.storage()
-        .persistent()
-        .extend_ttl(&key, BUMP_THRESHOLD, BUMP_EXTEND);
-}
-
 // ── Deposits & claims ────────────────────────────────────────────────────────
 
 pub fn deposit_of(env: &Env, id: u64, side: u32, who: &Address) -> i128 {
-    env.storage()
-        .persistent()
-        .get(&DataKey::Deposit(id, side, who.clone()))
-        .unwrap_or(0)
+    read_and_bump(env, &DataKey::Deposit(id, side, who.clone())).unwrap_or(0)
 }
 
 pub fn set_deposit(env: &Env, id: u64, side: u32, who: &Address, value: i128) {
@@ -268,9 +212,17 @@ pub fn set_deposit(env: &Env, id: u64, side: u32, who: &Address, value: i128) {
 }
 
 pub fn has_claimed(env: &Env, id: u64, side: u32, who: &Address) -> bool {
+    read_and_bump::<bool>(env, &DataKey::Claimed(id, side, who.clone())).is_some()
+}
+
+/// Read a persistent entry and, when present, extend its TTL like the other
+/// persistent readers, so a live position cannot archive between deposit and claim.
+fn read_and_bump<V: soroban_sdk::TryFromVal<Env, soroban_sdk::Val>>(env: &Env, key: &DataKey) -> Option<V> {
+    let value = env.storage().persistent().get::<_, V>(key)?;
     env.storage()
         .persistent()
-        .has(&DataKey::Claimed(id, side, who.clone()))
+        .extend_ttl(key, BUMP_THRESHOLD, BUMP_EXTEND);
+    Some(value)
 }
 
 pub fn mark_claimed(env: &Env, id: u64, side: u32, who: &Address) {
@@ -337,10 +289,7 @@ pub fn remove_participant(env: &Env, id: u64, side: u32, who: &Address) {
 /// Payout settled in the ledger but not delivered yet. Zero means nothing is
 /// parked, and writing zero removes the entry rather than storing a zero.
 pub fn payout_of(env: &Env, id: u64, side: u32, who: &Address) -> i128 {
-    env.storage()
-        .persistent()
-        .get(&DataKey::Payout(id, side, who.clone()))
-        .unwrap_or(0)
+    read_and_bump(env, &DataKey::Payout(id, side, who.clone())).unwrap_or(0)
 }
 
 pub fn set_payout(env: &Env, id: u64, side: u32, who: &Address, value: i128) {

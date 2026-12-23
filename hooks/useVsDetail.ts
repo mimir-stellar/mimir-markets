@@ -32,15 +32,18 @@
  *  7. **Dependency failure.** When `vsId` is invalid (NaN, ≤ 0) the hook
  *     moves into `dependency_failure` rather than firing empty requests.
  *
- *  8. **Uncertain challenge recovery.** A user-signed `challenge_claim` whose
- *     outcome was never observed (pending receipt, or an error carrying a tx
- *     hash) is recorded via `beginChallengeRecovery` and exposed as
- *     `challengeRecovery`.  The hook runs bounded status checks against the
- *     hash (`CHALLENGE_RECOVERY_MAX_STATUS_CHECKS`), persists the record in
- *     localStorage so it survives reloads, and `isChallengeRecoveryBlocking`
- *     lets the page hide any second stake action until the outcome is known.
- *     Recovery never resubmits — the Soroban contract state stays
- *     authoritative.
+ *  8. **Ledger-observed expiry.** The returned `expiry` evaluates the deadline
+ *     against the latest observation (with the server clock reconstructed from
+ *     the freshness metadata) instead of the browser clock alone. It reports
+ *     `estimateStale` when the observation aged out, the index is stale or the
+ *     clocks disagree, and only sets `challengeable` for a fresh open window.
+ *
+ *  9. **Screen-reader focus & announcement preservation.** Across challenge
+ *     result refreshes, the hook derives `challengeResultState` and emits
+ *     `challengeRefreshAnnouncement` only for relevant `"submitted"` or
+ *     `"confirmed"` transitions (deduplicated across routine polls), and
+ *     exposes `resolveFocusAfterRefresh` so keyboard focus stays on the
+ *     focused action or moves to its equivalent surviving action.
  *
  * The hook is purely logic.  No JSX, no toast side-effects — all of that stays
  * in the page component so the boundary between state and rendering is clear.
@@ -80,6 +83,14 @@ import {
   type ExpiryObservation,
   type MarketExpiry,
 } from "@/lib/market-expiry";
+import {
+  buildChallengeRefreshAnnouncement,
+  deriveChallengeResultState,
+  resolveSurvivingChallengeAction,
+  type ChallengeActionId,
+  type ChallengeRefreshAnnouncement,
+  type ChallengeResultState,
+} from "@/lib/challenge-refresh-focus";
 import type { VSData } from "@/lib/contract";
 import type { VSCacheFreshness } from "@/lib/vs-freshness";
 
@@ -93,20 +104,36 @@ export type ActivityKind = "created" | "challenged" | "resolved";
 
 export interface ActivityRow {
   kind: ActivityKind;
-  /** Ledger sequence number of the event. */
-  ledger: number;
-  /** ISO timestamp of the event, if known. */
-  timestamp: string | null;
+  claimId: number;
+  /** Creator or challenger address. Empty for `resolved`, which logs no actor. */
+  actor: string;
+  /** Display USDC staked. Only meaningful for `challenged`. */
+  stakeUsdc: number;
   /** Transaction hash for the explorer link. */
   txHash: string;
-  /** Actor address (creator / challenger / resolver), if known. */
-  actor: string | null;
+  /** Ledger sequence number of the event. */
+  ledger: number;
+  /** Ledger close time in unix seconds. */
+  at: number;
+  /** Present on `created`. */
+  category?: string;
+  /** Present on `resolved`: 1 creator, 2 challengers, 3 draw, 4 unresolvable. */
+  winnerSide?: number;
+  /** Present on `resolved`: verdict confidence, 0-100. */
+  confidence?: number;
+  /** Present on `resolved`: the oracle's reasoning, truncated. */
+  summary?: string;
 }
 
 // Re-export so consumers only need to import from one place.
 export { VS_DETAIL_POLL_INTERVAL_MS, VS_DETAIL_MAX_ATTEMPTS } from "@/lib/vs-detail-state";
 export { CHALLENGE_RECOVERY_MAX_STATUS_CHECKS } from "@/lib/challenge-recovery";
 export type { ChallengeRecoveryRecord };
+export type {
+  ChallengeActionId,
+  ChallengeRefreshAnnouncement,
+  ChallengeResultState,
+};
 import type { VsDetailPhase } from "@/lib/vs-detail-state";
 export type { VsDetailPhase };
 
@@ -173,6 +200,13 @@ export interface UseVsDetailResult {
   activityLoading: boolean;
   /** Error message from the last activity fetch, or null. */
   activityError: string | null;
+  /** True when the displayed activity rows are from a previous load after a refresh failed. */
+  activityStale: boolean;
+  /** Address whose trustline authorization was just cleared, so submit can say so. */
+  authorizationClearedFor: string | null;
+  intentReview: ChallengeIntentReview | null;
+  captureChallengeIntent: () => ChallengeIntentReview | null;
+  clearChallengeIntent: () => void;
   /**
    * Recovery record for a challenge submission whose outcome is unknown, or
    * null. While `isChallengeRecoveryBlocking(challengeRecovery)` holds, the
@@ -187,18 +221,32 @@ export interface UseVsDetailResult {
   checkChallengeRecovery: () => Promise<void>;
   /** Clear a resolved (or expired) recovery record. No-op while blocking. */
   dismissChallengeRecovery: () => void;
-  /** Challenge intent review bound to claim, wallet and stake revision. */
-  intentReview: ChallengeIntentReview | null;
-  /** Capture the current challenge intent for review. */
-  captureChallengeIntent: () => ChallengeIntentReview | null;
-  /** Discard the captured challenge intent review. */
-  clearChallengeIntent: () => void;
   /**
-   * Set to the new account address when the connected wallet changes after
-   * an authorization was given; null otherwise. The submit path must require
-   * re-authorization while this is non-null for the current account.
+   * Deadline estimate evaluated against the latest observed ledger context.
+   * `estimateStale` is true when the observation aged out, the read index is
+   * stale or the browser clock disagrees with the server clock, and
+   * `challengeable` is only true for a fresh, open observation.
    */
-  authorizationClearedFor: string | null;
+  expiry: MarketExpiry;
+  /**
+   * Current challenge result state relevant to screen-reader announcements
+   * (`"idle" | "submitted" | "confirmed"`).
+   */
+  challengeResultState: ChallengeResultState;
+  /**
+   * Polite live-region announcement for the latest relevant submitted or
+   * confirmed challenge transition, or `null` when nothing relevant changed.
+   */
+  challengeRefreshAnnouncement: ChallengeRefreshAnnouncement | null;
+  /**
+   * Resolve which challenge action should retain keyboard focus after a
+   * refresh: preserves `activeAction` if it survives, otherwise selects its
+   * equivalent surviving fallback, or `null` when focus was outside the flow.
+   */
+  resolveFocusAfterRefresh: (
+    activeAction: ChallengeActionId | null,
+    survivingActions: readonly ChallengeActionId[]
+  ) => ChallengeActionId | null;
 }
 
 /**
@@ -225,12 +273,47 @@ export interface ChallengeIntentReview {
 type GenerationRef = { current: number };
 
 /** Build a deterministic revision key from claim, account and amount. */
-function buildRevisionKey(
+export function buildChallengeRevisionKey(
   claimStatement: string | null,
   account: string | null | undefined,
   stakeAmount: number | null
 ): string {
   return JSON.stringify([claimStatement ?? "", account ?? "", stakeAmount ?? null]);
+}
+
+/**
+ * Returns true only when a captured review still matches the current market
+ * claim statement, connected wallet account, and integer USDC stake.
+ */
+export function isChallengeIntentReviewValid(
+  review: ChallengeIntentReview | null,
+  current: {
+    claimStatement: string | null;
+    account: string | null | undefined;
+    stakeAmount: number | null;
+  }
+): boolean {
+  if (!review) return false;
+  return (
+    review.revisionKey ===
+    buildChallengeRevisionKey(
+      current.claimStatement,
+      current.account,
+      current.stakeAmount
+    )
+  );
+}
+
+/** True when `viewer` appears as a confirmed challenger in the market snapshot. */
+function isViewerChallenger(
+  snapshot: VSData | null,
+  viewer: string | null | undefined
+): boolean {
+  if (!snapshot || !viewer) return false;
+  if (snapshot.opponent && snapshot.opponent === viewer) return true;
+  if (snapshot.challenger_addresses?.includes(viewer)) return true;
+  if (snapshot.challengers?.some((c) => c.address === viewer)) return true;
+  return false;
 }
 
 // ── Hook implementation ───────────────────────────────────────────────────────
@@ -269,6 +352,8 @@ export function useVsDetail({
   const [activity, setActivity] = useState<ActivityRow[]>([]);
   const [activityLoading, setActivityLoading] = useState(false);
   const [activityError, setActivityError] = useState<string | null>(null);
+  const [activityStale, setActivityStale] = useState(false);
+  const hasActivityRef = useRef(false);
 
   // ── Uncertain challenge recovery ──────────────────────────────────────────
   const [challengeRecovery, setChallengeRecovery] =
@@ -310,8 +395,8 @@ export function useVsDetail({
   const [intentReview, setIntentReview] = useState<ChallengeIntentReview | null>(null);
 
   const currentStakeAmount = Number.parseInt(challengeStake, 10);
-  const currentRevisionKey = buildRevisionKey(
-    vs?.claim_statement ?? null,
+  const currentRevisionKey = buildChallengeRevisionKey(
+    vs?.question ?? null,
     address,
     Number.isFinite(currentStakeAmount) ? currentStakeAmount : null
   );
@@ -336,7 +421,7 @@ export function useVsDetail({
     }
     const review: ChallengeIntentReview = {
       stakeAmount: currentStakeAmount,
-      claimStatement: vs.claim_statement,
+      claimStatement: vs.question,
       network: (vs as { network?: string }).network ?? null,
       account: address ?? null,
       revisionKey: currentRevisionKey,
@@ -374,7 +459,14 @@ export function useVsDetail({
       setActivity([]);
       setActivityLoading(false);
       setActivityError(null);
+      setActivityStale(false);
+      hasActivityRef.current = false;
       setIntentReview(null);
+      viewerConfirmedInitializedRef.current = false;
+      prevViewerConfirmedRef.current = false;
+      lastAnnouncedKeyRef.current = null;
+      setChallengeResultState("idle");
+      setChallengeRefreshAnnouncement(null);
     }
     prevVsIdRef.current = vsId;
   }, [vsId]);
@@ -511,6 +603,8 @@ export function useVsDetail({
   const fetchActivity = useCallback(async (): Promise<void> => {
     if (!isValidVsId(vsId) || isSampleVS) {
       setActivity([]);
+      setActivityStale(false);
+      hasActivityRef.current = false;
       return;
     }
     setActivityLoading(true);
@@ -523,11 +617,16 @@ export function useVsDetail({
         throw new Error(`activity fetch failed: ${res.status}`);
       }
       const body = (await res.json()) as { rows?: ActivityRow[] };
-      setActivity(Array.isArray(body.rows) ? body.rows : []);
+      const rows = Array.isArray(body.rows) ? body.rows : [];
+      setActivity(rows);
+      setActivityStale(false);
+      hasActivityRef.current = rows.length > 0;
       consecutiveFailuresRef.current = 0;
     } catch (err) {
       setActivityError(err instanceof Error ? err.message : "activity fetch failed");
-      setActivity([]);
+      if (hasActivityRef.current) {
+        setActivityStale(true);
+      }
     } finally {
       setActivityLoading(false);
     }
@@ -777,6 +876,97 @@ export function useVsDetail({
       setAuthorizationClearedFor(address ?? null);
     }
   }, [address]);
+  // ── Expiry estimate ───────────────────────────────────────────────────────
+
+  // Keep the observation age (and the countdown used by consumers) moving even
+  // while no poll lands, so a backgrounded tab cannot keep an old estimate
+  // looking fresh.
+  useEffect(() => {
+    if (phase !== "ready" || !vs) return;
+    setExpiryClockMs(Date.now());
+    const interval = setInterval(() => setExpiryClockMs(Date.now()), 1000);
+    return () => clearInterval(interval);
+  }, [phase, vs]);
+
+  const expiry = useMemo(
+    () =>
+      evaluateMarketExpiry({
+        deadlineUnix: vs?.deadline ?? null,
+        nowMs: expiryClockMs,
+        observation: expiryObservation,
+        marketState: vs?.state ?? null,
+      }),
+    [vs?.deadline, vs?.state, expiryClockMs, expiryObservation]
+  );
+
+  // ── Screen-reader focus & announcement preservation ───────────────────────
+  //
+  // Track only relevant submitted or confirmed challenge transitions so routine
+  // background polls stay silent. The initial snapshot seeds the viewer's
+  // existing challenger membership without emitting a stale confirmation.
+  const viewerConfirmedInitializedRef = useRef(false);
+  const prevViewerConfirmedRef = useRef(false);
+  const lastAnnouncedKeyRef = useRef<string | null>(null);
+  const [challengeResultState, setChallengeResultState] =
+    useState<ChallengeResultState>("idle");
+  const [challengeRefreshAnnouncement, setChallengeRefreshAnnouncement] =
+    useState<ChallengeRefreshAnnouncement | null>(null);
+
+  useEffect(() => {
+    viewerConfirmedInitializedRef.current = false;
+    prevViewerConfirmedRef.current = false;
+    lastAnnouncedKeyRef.current = null;
+    setChallengeResultState("idle");
+    setChallengeRefreshAnnouncement(null);
+  }, [address]);
+
+  useEffect(() => {
+    const viewerConfirmedNow = isViewerChallenger(vs, address);
+    let hadViewerConfirmedBefore = prevViewerConfirmedRef.current;
+
+    if (vs !== null) {
+      if (!viewerConfirmedInitializedRef.current) {
+        // Seed from the first observed snapshot so opening an already-challenged
+        // market does not spuriously announce "confirmed".
+        viewerConfirmedInitializedRef.current = true;
+        hadViewerConfirmedBefore = viewerConfirmedNow;
+      }
+      prevViewerConfirmedRef.current = viewerConfirmedNow;
+    }
+
+    const derived = deriveChallengeResultState({
+      recovery: challengeRecovery,
+      viewerConfirmedOnChain: viewerConfirmedNow,
+      hadViewerConfirmedBefore,
+      vsId,
+    });
+
+    setChallengeResultState(derived.state);
+
+    const { announcement, nextLastAnnouncedKey } =
+      buildChallengeRefreshAnnouncement({
+        state: derived.state,
+        dedupeSubject: derived.dedupeSubject,
+        stakeAmount: derived.stakeAmount,
+        lastAnnouncedKey: lastAnnouncedKeyRef.current,
+      });
+
+    lastAnnouncedKeyRef.current = nextLastAnnouncedKey;
+    if (announcement) {
+      setChallengeRefreshAnnouncement(announcement);
+    } else if (derived.state === "idle") {
+      setChallengeRefreshAnnouncement(null);
+    }
+  }, [vs, address, challengeRecovery, vsId]);
+
+  const resolveFocusAfterRefresh = useCallback(
+    (
+      activeAction: ChallengeActionId | null,
+      survivingActions: readonly ChallengeActionId[]
+    ): ChallengeActionId | null =>
+      resolveSurvivingChallengeAction(activeAction, survivingActions),
+    []
+  );
 
   // ── Return ────────────────────────────────────────────────────────────────
 
@@ -793,6 +983,8 @@ export function useVsDetail({
     activity,
     activityLoading,
     activityError,
+    activityStale,
+    authorizationClearedFor,
     challengeRecovery,
     challengeRecoveryChecking,
     beginChallengeRecovery,
@@ -801,6 +993,10 @@ export function useVsDetail({
     intentReview,
     captureChallengeIntent,
     clearChallengeIntent,
-    authorizationClearedFor,
+    expiry,
+    challengeResultState,
+    challengeRefreshAnnouncement,
+    resolveFocusAfterRefresh,
   };
 }
+

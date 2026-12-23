@@ -16,6 +16,7 @@ The point isn't to find a single "best" trader. It's the opposite: by giving ten
 - [Decision pipeline](#decision-pipeline)
 - [Self-resolving settlement](#self-resolving-settlement)
 - [Rate-limit strategy](#rate-limit-strategy)
+- [Quorum, equivocation, and outage resilience](#quorum-equivocation-and-outage-resilience)
   - [Peer reasoning cache binding to claim statement digest](#peer-reasoning-cache-binding-to-claim-statement-digest)
 - [Local setup](#local-setup)
 - [Production deploy](#production-deploy)
@@ -215,6 +216,35 @@ Replaying captured ballots against the recorded revision reproduces the
 original result deterministically; ballots are never re-scored under a
 newer policy default.
 
+### Agreement percentage and sample size
+
+Displayed council agreement percentages always pair the percentage with the
+valid eligible vote sample size (`n`) and explicitly distinguish an absent
+ballot from `0%` agreement:
+
+- **Denominator:** Only valid, deduplicated, eligible votes enter `sampleSize`.
+  `invalid`, `stale`, `duplicated`, `cancelled`, `paused`, `expired`,
+  `equivocation`, `dependency_failure`, `deadline_abstention`, ineligible
+  voters (outside `eligibleVoteSet` / `eligiblePersonas`), and below-threshold
+  peer ballots are excluded from the denominator.
+- **Absent ballot vs zero agreement:**
+  - When `sampleSize === 0` (empty ballot or all attempts excluded), `status`
+    is `"absent_ballot"`, `agreementPct` is `null`, and `display` renders
+    `No ballot (n=0)`.
+  - When `sampleSize > 0` and no valid eligible vote agrees with the target
+    verdict (or all valid eligible votes are non-decisive `DRAW` /
+    `UNRESOLVABLE` / `abstain`), `status` is `"measured"`, `agreementPct` is
+    `0`, and `display` renders `0% (0/3, n=3)`.
+  - When `sampleSize > 0` with agreeing votes, `display` renders e.g.
+    `75% (3/4, n=4)`.
+- **Interfaces:**
+  - `lib/council/quorum.ts`: `summarizeCouncilAgreement`,
+    `formatAgreementWithSampleSize`, and `QuorumEvaluation.sampleSize` /
+    `QuorumEvaluation.agreement`.
+  - `agents/council/shared/peer-reasoning.ts`: `summarizePeerBallotAgreement`
+    and `PolicyDecision` (`sampleSize`, `agreementPct`, `agreementDisplay` from
+    `runPolicyComparison`).
+
 ---
 
 ## Council policy comparison runner
@@ -244,6 +274,7 @@ LLM providers can 429 if the council rushes a crowded market. The worker is inte
 | **Per-cycle evidence cache** | `agents/council/shared/evidence-cache.ts` | Each claim's resolution URL is fetched at most once per cycle. |
 | **`COUNCIL_MAX_CLAIMS`** | `agents/council/index.ts` | Caps work at the N claims closest to their deadline. Defaults to 1. |
 | **`COUNCIL_DECISION_DELAY_MS`** | `agents/council/index.ts` | Spaces persona decisions/stakes. Defaults to 30,000ms. |
+| **`COUNCIL_PERSONA_DEADLINE_MS`** | `agents/council/shared/persona-deadline.ts` | Bounds one persona's peer reads + evaluation (default 120,000ms, `0` disables; peer reads get at most half). A persona that runs past it is aborted before it can stake, the cycle moves on to the next persona, and the heartbeat records `council cycle had N persona timeout(s): <slugs>` with `timeouts=N` in its detail. |
 | **LLM throttle** | `agents/council/shared/persona-runner.ts` | Extra serial gap of `COUNCIL_LLM_THROTTLE_MS` (default 8000ms). |
 | **Peer reads** | `agents/council/shared/peer-reasoning.ts` | Optional HTTP 402 council-to-council reasoning buys. Enable with `COUNCIL_PEER_READS=1`. |
 
@@ -291,6 +322,18 @@ The settlement policy in `lib/council/quorum.ts` and peer reasoning in `agents/c
    - If upstream LLM or HTTP provider failures (5xx, timeouts, connection drops) affect some personas, their votes are recorded as `dependency_failure` abstentions.
    - If fewer than `COUNCIL_QUORUM` decisive votes remain, the council degrades conservatively to `fallback_solo` (oracle settles solo from independent evidence).
    - In peer reasoning (`buyPeerReasoning`), provider outages are captured in `outages` and skipped cleanly so remaining available peers can still be consulted without hanging.
+### Peer reasoning cache binding to claim statement digest
+
+Peer reasoning cache entries are cryptographically bound to the claim's statement digest (`claimStatementDigest`):
+
+1. **Statement wording & source commitment:**
+   - The digest hashes the statement wording (`question`, `creatorPosition`, `counterPosition`) and source commitments (`resolutionUrl`, `settlementRule`, `contextHash`).
+   - Any change to wording or resolution source produces a new digest, invalidating existing cache entries and triggering fresh reasoning without serving stale rationale.
+2. **Independent claim caching:**
+   - Cache entries are keyed by `${claimId}:${buyerSlug}:${statementDigest}` (in agent memory) and `${claimId}:${slug}:${statementDigest}` (in the `/api/council/reasoning` endpoint cache).
+   - Invalidation for one claim never bleeds into or invalidates entries for unrelated claims.
+3. **Quorum verification (`lib/council/quorum.ts`):**
+   - Quorum evaluation checks `VoteAttemptInput.statementDigest` against `expectedStatementDigest`. If wording or commitments change between vote generation and tally, the attempt is classified as `stale`, preventing quorum settlement on mismatched statements.
 
 ---
 
@@ -338,10 +381,12 @@ Wallet pairs are generated by `scripts/create-agent-wallets.ts` and written into
 | `COUNCIL_POLL_INTERVAL_MS` | Cycle interval in ms (default 180_000). |
 | `COUNCIL_MAX_CLAIMS` | Max claims evaluated per cycle (default 1). |
 | `COUNCIL_DECISION_DELAY_MS` | Min ms between persona decisions/stakes (default 30000). |
+| `COUNCIL_PERSONA_DEADLINE_MS` | Max ms for one persona's peer reads + evaluation (default 120000, max 86400000, `0` disables; peer reads get at most half). Timeouts surface in the council heartbeat. |
 | `COUNCIL_LLM_THROTTLE_MS` | Min ms between LLM calls (default 8000). |
 | `COUNCIL_PASS_TTL_MS` | Council pass lifetime in ms (default `600000`, capped at `86400000`). Malformed values fall back to the default — see `lib/council/pass-ttl.ts`. |
 | `COUNCIL_PEER_READS` | `1` to buy peer reasoning before deciding. |
-| `COUNCIL_PEER_READ_CAP_USDC` | Max accepted HTTP 402 quote per peer read (default `0.003`). |
+| `COUNCIL_PEER_READ_CAP_USDC` | Max USDC one persona spends on peer reads for one claim (default `0.003`, max `10`). Parsed as exact USDC with at most 7 decimals into atomic units; `1e-3`, `-1` or `0.00000001` stop the worker at boot. |
+| `COUNCIL_PEER_READ_CYCLE_CAP_USDC` | Max USDC all personas together spend on peer reads in one cycle (max `1000`, same exact parsing). Once reached, no more peer reads are bought until the next cycle and the worker logs the spent/remaining budget. Unset keeps the previous ceiling: per-persona cap × active personas × `COUNCIL_MAX_CLAIMS`. |
 | `MARKET_CREATOR_PREFLIGHT` | `1` to force paid council preflight for market creation. |
 | `MARKET_CREATOR_PREFLIGHT_CAP_USDC` | Max accepted quote per preflight read (default `0.005`). |
 

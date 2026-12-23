@@ -1,9 +1,11 @@
 {
   "liveDeadline": {
-    "phaseOpen": "OPEN",
-    "phaseLocked": "LOCKED",
-    "phaseVerifying": "VERIFYING",
-    "phaseSettled": "SETTLED"
+    "phase": {
+      "open": "OPEN",
+      "locked": "LOCKED",
+      "verifying": "VERIFYING",
+      "proven": "SETTLED"
+    }
   },
   "metadata": {
     "title": "Mimir Markets",
@@ -30,6 +32,7 @@
     "staleWarningDescription": "The read index is behind or its last update is unknown. Check the latest on-chain details before making a decision.",
     "refresh": "Refresh",
     "refreshing": "Refreshing",
+    "dismiss": "Dismiss",
     "sourceIndex": "indexed cache",
     "sourceContract": "on-chain read"
   },
@@ -1150,7 +1153,8 @@
     "signingOperationSignTransaction": "transaction signature",
     "signingOperationSignAuthEntry": "authorization signature",
     "signingOperationSignMessage": "message signature",
-    "signingOperationEnableTrustline": "USDC trustline setup"
+    "signingOperationEnableTrustline": "USDC trustline setup",
+    "trustlineTransportUnavailable": "Wallet transport unavailable. Check that your wallet extension is active."
   },
   "fees": {
     "loadFailed": "Could not read the fee schedule from the network.",
@@ -1202,6 +1206,8 @@
     "clearMyMessages": "Clear sent",
     "clearMyMessagesAria": "Hide your sent messages from this view on this device",
     "clearMyMessagesConfirm": "Hide all messages you sent in this chat on this device? They remain on XMTP for your rival; this only clears your view here.",
+    "clearMyMessagesConfirmTitle": "Clear your sent messages?",
+    "clearMyMessagesConfirmAction": "Clear sent",
     "syncingMessages": "Syncing…",
     "peerUnreachable": "Your rival hasn't connected to XMTP yet. Ask them to open Mimir and sign in with their wallet once — then tap Retry to start the chat.",
     "rateLimited": "XMTP is temporarily limiting requests. Wait a moment and tap Refresh.",
@@ -1300,6 +1306,28 @@
     "hubPanelBody": "Tap a channel row to load its encrypted chat here. Use View to open the full VS page.",
     "hubPanelMeta": "XMTP · not stored on Mimir servers",
     "hubSelectThreadAria": "Show encrypted chat for VS {id} in the panel",
+    "bindingReviewTitle": "Review before starting this private chat",
+    "bindingReviewLead": "Confirm the market and the person this encrypted conversation is bound to. Nothing opens until you confirm.",
+    "bindingMarketLabel": "Market",
+    "bindingYouLabel": "You (connected account)",
+    "bindingPeerLabel": "Counterpart",
+    "bindingSourceNote": "Shown from the duel loaded for your connected account, not from the link you followed.",
+    "bindingConfirm": "Start private chat",
+    "bindingCancel": "Cancel",
+    "bindingStale": {
+      "context_changed": "This duel changed since you reviewed it. Check the details again before continuing.",
+      "account_changed": "Your connected account changed since you reviewed this chat. Review it again for this account.",
+      "selection_changed": "You selected a different duel. Review this one before starting the chat."
+    },
+    "bindingHintBlocked": {
+      "malformed_hint": "This link’s conversation details could not be read, so nothing was opened. Pick a channel below.",
+      "no_account": "Connect your wallet to review this conversation.",
+      "context_not_loaded": "Your duels are still loading, so this link was not opened.",
+      "market_not_found": "The market in this link is not one of your duels, so nothing was opened.",
+      "not_eligible": "The market in this link has no private chat available, so nothing was opened.",
+      "not_participant": "Your connected account is not part of the market in this link, so nothing was opened.",
+      "peer_mismatch": "The counterpart in this link does not match this market’s on-chain participant, so nothing was opened."
+    },
     "withPeer": "Rival {address}",
     "badgeLive": "Live channel",
     "badgeAwaiting": "Awaiting event",

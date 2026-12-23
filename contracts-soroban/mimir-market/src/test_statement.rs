@@ -2,6 +2,7 @@
 
 extern crate std;
 
+use soroban_sdk::testutils::Address as _;
 use soroban_sdk::BytesN;
 
 use crate::test_common::{Fixture, USDC};
@@ -17,6 +18,11 @@ fn statement_exports_digest_inputs_and_alias_views_agree() {
 
     let id = f.client().create_claim(&creator, &params);
     let statement = f.client().get_claim_statement(&id);
+    assert_eq!(
+        statement,
+        f.client().get_claim_statement(&id),
+        "repeated reads must return the same canonical statement"
+    );
 
     assert_eq!(statement.question, params.question);
     assert_eq!(statement.source_commitment, params.context_hash);
@@ -140,6 +146,96 @@ fn unknown_claim_statement_fails_with_claim_not_found() {
     let err = f
         .client()
         .try_get_claim_statement_digest(&999)
+        .unwrap_err()
+        .unwrap();
+    assert_eq!(err, Error::ClaimNotFound);
+
+    let err = f
+        .client()
+        .try_export_claim_statement(&999)
+        .unwrap_err()
+        .unwrap();
+    assert_eq!(err, Error::ClaimNotFound);
+}
+
+#[test]
+fn statement_with_max_length_question_round_trips() {
+    let f = Fixture::new(0, 0);
+    let creator = f.user(100 * USDC);
+    let mut params = f.params(10 * USDC);
+    // 512 bytes is the per-field metadata bound (MAX_METADATA_BYTES).
+    params.question = f.str(&"q".repeat(512));
+    params.creator_position = f.str("");
+    params.counter_position = f.str("");
+    params.resolution_url = f.str("");
+    params.handicap_line = f.str("");
+    params.settlement_rule = f.str("");
+
+    let id = f.client().create_claim(&creator, &params);
+    let statement = f.client().get_claim_statement(&id);
+    assert_eq!(statement.question, params.question);
+    assert_eq!(statement.digest, f.client().get_claim_statement_digest(&id));
+}
+
+// ── v2 digest: bound to the contract, the network and the claim id ──────────
+
+#[test]
+fn identical_statements_on_different_claims_have_different_v2_digests() {
+    let f = Fixture::new(0, 0);
+    let creator = f.user(100 * USDC);
+    let mut params = f.params(10 * USDC);
+    params.question = f.str("Same statement, two claims?");
+    params.context_hash = BytesN::from_array(&f.env, &[0x22u8; 32]);
+
+    let first = f.client().create_claim(&creator, &params);
+    let second = f.client().create_claim(&creator, &params);
+    let s1 = f.client().get_claim_statement(&first);
+    let s2 = f.client().get_claim_statement(&second);
+
+    // v1 commits only to the statement, so it is shared and stays the v1 encoding.
+    assert_eq!(s1.digest, s2.digest);
+    assert_eq!(
+        s1.digest,
+        crate::util::claim_statement_digest(&f.env, &s1.question, &s1.source_commitment, s1.deadline)
+    );
+    assert_eq!(f.client().get_claim_statement_digest(&first), s1.digest);
+
+    let v2_first = f.client().get_claim_statement_digest_v2(&first);
+    let v2_second = f.client().get_claim_statement_digest_v2(&second);
+    assert_ne!(v2_first, v2_second, "v2 must bind the claim id");
+    assert_ne!(v2_first, s1.digest, "v2 must not collide with v1");
+    assert_eq!(v2_first, f.client().get_claim_statement_digest_v2(&first), "v2 is stable");
+
+    // Recomputable from public inputs.
+    let expected = crate::util::claim_statement_digest_v2(
+        &f.env,
+        &f.env.ledger().network_id(),
+        &f.contract_id,
+        first,
+        &s1.digest,
+    );
+    assert_eq!(v2_first, expected);
+}
+
+#[test]
+fn v2_digest_binds_the_contract_address_and_network() {
+    let f = Fixture::new(0, 0);
+    let digest = BytesN::from_array(&f.env, &[0x33u8; 32]);
+    let network = f.env.ledger().network_id();
+    let other_network = BytesN::from_array(&f.env, &[0x44u8; 32]);
+    let other_contract = soroban_sdk::Address::generate(&f.env);
+
+    let base = crate::util::claim_statement_digest_v2(&f.env, &network, &f.contract_id, 7, &digest);
+    assert_ne!(base, crate::util::claim_statement_digest_v2(&f.env, &network, &other_contract, 7, &digest));
+    assert_ne!(base, crate::util::claim_statement_digest_v2(&f.env, &other_network, &f.contract_id, 7, &digest));
+}
+
+#[test]
+fn unknown_claim_v2_digest_fails_with_claim_not_found() {
+    let f = Fixture::new(0, 0);
+    let err = f
+        .client()
+        .try_get_claim_statement_digest_v2(&999)
         .unwrap_err()
         .unwrap();
     assert_eq!(err, Error::ClaimNotFound);

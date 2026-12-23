@@ -19,7 +19,7 @@ Closes #791
 
 | File | Change |
 |------|--------|
-| `types.rs` | Added `ParticipantEntitlement`, `EntitlementPage`, `MAX_ENTITLEMENT_PAGE` (50) and `Error::PageTooLarge` |
+| `types.rs` | Added `ParticipantEntitlement`, `EntitlementPage`, `MAX_ENTITLEMENT_PAGE` (40) and `Error::PageTooLarge` |
 | `storage.rs` | Added the `Participants(market, side)` roster and its append/remove/page accessors |
 | `pool.rs` | Added `entitlements_page`; the roster is maintained by `deposit` (append on a new position) and `withdraw_before_deadline` (remove on a full withdrawal) |
 | `contract.rs` | Added the `get_entitlements_page(market_id, offset, limit)` entry point |
@@ -45,7 +45,8 @@ fn get_entitlements_page(
 
 `ParticipantEntitlement { participant, side, principal, gross, fee, net, claimed }`
 carries exact integer USDC atomic units. Ordering is `SIDE_A` entries first, then
-`SIDE_B`, each side in deposit order. `limit = 0` returns every remaining record;
+`SIDE_B`, each side in deposit order. `limit = 0` returns at most
+`MAX_ENTITLEMENT_PAGE` remaining records so every page stays bounded;
 `limit > MAX_ENTITLEMENT_PAGE` is refused with `PageTooLarge` before any record is
 read.
 
@@ -136,7 +137,7 @@ New tests in `test_entitlements.rs`:
 `main` did not compile (`mimir-squad` and `mimir-market` roots, `test_fee_recipient_rotation.rs`
 and `test_preview_parity.rs` carried merge losses from earlier PRs). This change
 restores those files so the contract suite runs, without changing deployed
-behaviour: `#[config(test)]` → `#[cfg(test)]`, missing `CancelPreview` /
+behaviour: `#[cfg(test)]` → `#[cfg(test)]`, missing `CancelPreview` /
 `SettlementReadiness` / `SquadLimits` types, the pause and fee-recipient entry
 points the contract surface already referenced, and the parity fixtures now read
 the current `tests/fixtures/squad-payouts` schema.

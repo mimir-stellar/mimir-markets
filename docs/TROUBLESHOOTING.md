@@ -28,6 +28,8 @@ This guide collects causes, code references, and fixes for errors contributors, 
   - [18. Metadata Exceeds Byte Budget (#41 / #42)](#18-metadata-exceeds-byte-budget-41--42)
   - [19. Unconfigured Council Personas](#19-unconfigured-council-personas)
   - [20. Uncertain Challenge Stake Submission (Recovery Panel)](#20-uncertain-challenge-stake-submission-recovery-panel)
+  - [21. Screen-Reader Focus & Announcements After Challenge Result Refresh](#21-screen-reader-focus--announcements-after-challenge-result-refresh)
+  - [22. Private Market Asks for the Invite Link Again](#22-private-market-asks-for-the-invite-link-again)
 - [Contract Error Code Reference](#contract-error-code-reference)
   - [`mimir-market` Error Codes (1–47)](#mimir-market-error-codes-147)
   - [`mimir-squad` Error Codes (1–32)](#mimir-squad-error-codes-132)
@@ -118,10 +120,10 @@ This guide collects causes, code references, and fixes for errors contributors, 
   3. An out-of-band transaction was submitted from another client (e.g. manual CLI or wallet extension), causing local sequence state to drift.
 - **Fix**:
   1. Avoid sharing the same secret seed across multiple concurrent processes or agent workers.
-  2. In application code, use `SequenceManager` (`lib/agents/sequence-manager.ts`), which handles sequential reservation and automatically resyncs via `resync(address)` upon encountering `tx_bad_seq`.
-  3. If an autonomous worker process logs `tx_bad_seq`, restart the worker so it performs a fresh sequence read from Horizon.
+  2. In application code, use `SequenceManager` (`lib/agents/sequence-manager.ts`), which binds reservations to the selected Stellar network (`NEXT_PUBLIC_STELLAR_NETWORK` / `STELLAR_NETWORK` and optional network passphrase), rejects reuse after a network configuration change (`SequenceNetworkMismatchError`), preserves independent streams per account, and resyncs via `resync(address)` upon encountering `tx_bad_seq`.
+  3. If an autonomous worker process logs `tx_bad_seq` or `SequenceNetworkMismatchError`, restart the worker (or instantiate a new `SequenceManager` for the updated network) so it performs a fresh sequence read from Horizon.
 - **Code Location**:
-  - `lib/agents/sequence-manager.ts:6-29, 187` (`SequenceManager.resync`)
+  - `lib/agents/sequence-manager.ts` (`SequenceManager`, `SequenceNetworkMismatchError`, `SequenceManager.resync`)
   - `lib/settlement-retry.ts:235-243` (`classifySettlementError`)
 
 ---
@@ -376,6 +378,26 @@ When `estimateStale` is set the market page labels the deadline "estimate may be
   - `hooks/useVsDetail.ts` (`challengeRecovery`, `beginChallengeRecovery`, `checkChallengeRecovery`, `dismissChallengeRecovery`)
   - `components/vs/ChallengeRecoveryPanel.tsx` (UI)
   - `app/[locale]/vs/[id]/page.tsx` (`handleAccept` pending/uncertain paths)
+
+### 21. Screen-Reader Focus & Announcements After Challenge Result Refresh
+
+- **Behavior**:
+  - Only relevant `submitted` or `confirmed` challenge state transitions are announced in a polite live region (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`). Routine background polls, idle refreshes, failed recovery states, already-confirmed initial loads, and stale fetch generations remain silent.
+  - When a refresh removes or disables the currently focused challenge action (for example `accept-stake` -> `check-status` -> `dismiss-recovery`, or `confirm-review` -> `refresh-result`), keyboard focus moves to the equivalent surviving action rather than dropping to `document.body`. Focus is never stolen if the user is focused outside the challenge controls.
+- **Interface**:
+  - `lib/challenge-refresh-focus.ts` (`deriveChallengeResultState`, `buildChallengeRefreshAnnouncement`, `resolveSurvivingChallengeAction`, `applyChallengeRefreshFocusTransition`, `restoreFocusToChallengeAction`)
+  - `hooks/useVsDetail.ts` (`challengeResultState`, `challengeRefreshAnnouncement`, `resolveFocusAfterRefresh`)
+  - `components/vs/CreateChallengeTicket.tsx` (optional `challengeResultState`, `resultTxHash`, `onRefreshResult` props; `data-testid="challenge-result-live-region"` and `data-challenge-action` markers)
+
+### 22. Private Market Asks for the Invite Link Again
+
+- **Behavior**:
+  - A private market opened earlier without `?invite=` shows its content redacted again, as if the invite key had never been used on this browser.
+- **Cause**: Invite keys from private links are remembered in `localStorage` under `proven.privateInviteKeys`, with the order they were stored in `proven.privateInviteKeys.order`. The map keeps at most `MAX_STORED_INVITE_KEYS = 50` keys and evicts the oldest first; reopening a link makes its key the newest again. Entries that are not strings, are empty or exceed `MAX_STORED_INVITE_KEY_BYTES = 128` (the contract's `MAX_INVITE_KEY_BYTES`) are dropped on read, and a corrupted or non-object payload is treated as empty.
+- **Fix**: Open the original private link (with its `?invite=` key) once more; the key is stored again. Clearing site data has the same effect as eviction. The stored key only unlocks the API and UI; the claim is still checked against `invite_key_hash` on every read.
+- **Code Location**:
+  - `lib/private-links.ts` (`rememberPrivateInviteKey`, `getStoredPrivateInviteKey`)
+  - `app/[locale]/vs/[id]/page.tsx` (stores `?invite=` and reads the remembered key)
 
 ---
 
