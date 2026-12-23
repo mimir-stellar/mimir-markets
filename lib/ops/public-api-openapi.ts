@@ -1159,7 +1159,7 @@ export function buildPublicApiSchemas(): Record<string, Record<string, unknown>>
         cache: VSCacheFreshness,
         nextCursor: {
           type: ["string", "null"],
-          description: "Opaque filter- and sort-bound cursor for the next page, or null when no further pages exist.",
+          description: "Opaque cursor for the next page, bound to the sort, filters and active projection generation (a read-index rebuild invalidates it), or null when no further pages exist.",
         },
       },
     },

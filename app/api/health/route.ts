@@ -14,6 +14,7 @@
 
 import { NextResponse } from "next/server";
 
+import { getRateLimitStoreStatus } from "@/lib/api/rate-limit";
 import { getSettlementBacklog, getSyncMeta, isDbConfigured } from "@/lib/db";
 import {
   createAgentBalanceCache,
@@ -144,6 +145,7 @@ export async function GET() {
           agentBalanceAgesSec: Object.fromEntries(agentBalancesList.map((a) => [a.name, a.ageSec])),
         }),
     ...(timedOutProbes.length > 0 ? { timedOutProbes } : {}),
+    rateLimitStore: getRateLimitStoreStatus(),
   };
 
   const report = evaluateHealth(snapshot, nowMs);
