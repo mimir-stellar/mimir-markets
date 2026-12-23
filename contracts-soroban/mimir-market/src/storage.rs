@@ -550,8 +550,11 @@ pub fn withdrawable(env: &Env, who: &Address) -> i128 {
 pub fn add_withdrawable(env: &Env, who: &Address, delta: i128) -> Result<(), Error> {
     let key = DataKey::Withdrawable(who.clone());
     let next = address_i128(env, key.clone()).checked_add(delta).ok_or(Error::Overflow)?;
+    // Check the total before writing either value, so an overflow leaves no partial state.
+    let next_total = total_withdrawable(env).checked_add(delta).ok_or(Error::Overflow)?;
     set_address_i128(env, key, next);
-    add_total_withdrawable(env, delta)
+    env.storage().instance().set(&DataKey::TotalWithdrawable, &next_total);
+    Ok(())
 }
 
 pub fn clear_withdrawable(env: &Env, who: &Address) {
