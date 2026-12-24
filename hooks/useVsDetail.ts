@@ -55,6 +55,7 @@ import { getVSFull } from "@/lib/contract";
 import { getPendingVS } from "@/lib/pending-vs";
 import { SAMPLE_VS } from "@/lib/sampleVs";
 import { waitForTransaction } from "@/lib/stellar";
+import { buildVsEventsUrl, SSE_RETRY_MS } from "@/lib/vs-events";
 import {
   CHALLENGE_RECOVERY_CHECK_INTERVAL_MS,
   applyChallengeStatusOutcome,
@@ -730,6 +731,9 @@ export function useVsDetail({
     void fetchActivity();
 
     let eventSource: EventSource | null = null;
+    let tokenAbortController: AbortController | null = null;
+    let reconnectTimeout: NodeJS.Timeout | null = null;
+    let consecutiveTokenErrors = 0;
     let fallbackPollInterval: NodeJS.Timeout | null = null;
     let fallbackPollTimeout: NodeJS.Timeout | null = null;
     let isCleanedUp = false;
@@ -765,23 +769,44 @@ export function useVsDetail({
       }
     }
 
-    function connectSse() {
-      if (isCleanedUp) return;
-      if (typeof window === "undefined" || typeof window.EventSource === "undefined") {
-        startPollingFallback();
-        return;
+    async function exchangeStreamToken(): Promise<string | null> {
+      if (tokenAbortController) {
+        tokenAbortController.abort();
       }
+      const controller = new AbortController();
+      tokenAbortController = controller;
 
       try {
-        const sseUrl = inviteKey
-          ? `/api/vs/${vsId}/events?invite=${encodeURIComponent(inviteKey)}`
-          : `/api/vs/${vsId}/events`;
+        const res = await fetch(`/api/vs/${vsId}/events`, {
+          method: "POST",
+          headers: { "x-invite-key": inviteKey },
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!res.ok) return null;
+        const data = (await res.json()) as { token?: unknown };
+        return typeof data?.token === "string" && data.token.length > 0
+          ? data.token
+          : null;
+      } catch {
+        return null;
+      } finally {
+        if (tokenAbortController === controller) {
+          tokenAbortController = null;
+        }
+      }
+    }
 
+    function openEventSource(streamToken?: string | null) {
+      if (isCleanedUp || document.visibilityState === "hidden") return;
+      try {
+        const sseUrl = buildVsEventsUrl(vsId, streamToken);
         const es = new EventSource(sseUrl);
         eventSource = es;
 
         es.onopen = () => {
           // SSE connected successfully — ensure polling interval is stopped.
+          consecutiveTokenErrors = 0;
           stopPollingFallback();
         };
 
@@ -795,13 +820,23 @@ export function useVsDetail({
         es.addEventListener("change", handleUpdate);
 
         es.onerror = () => {
-          // If the EventSource closed fatally (e.g. 404, 500), fall back to polling.
+          // If the EventSource closed fatally (e.g. 401 expired token, 404, 500),
+          // refresh the short-lived token once for private streams or fall back to polling.
           if (es.readyState === EventSource.CLOSED) {
             es.close();
             if (eventSource === es) {
               eventSource = null;
             }
-            startPollingFallback();
+            if (inviteKey && consecutiveTokenErrors < 2 && !isCleanedUp) {
+              consecutiveTokenErrors += 1;
+              if (reconnectTimeout) clearTimeout(reconnectTimeout);
+              reconnectTimeout = setTimeout(() => {
+                reconnectTimeout = null;
+                connectSse();
+              }, SSE_RETRY_MS);
+            } else {
+              startPollingFallback();
+            }
           }
           // Note: when the server closes cleanly at max duration (45s), readyState is
           // EventSource.CONNECTING, and the browser automatically reconnects.
@@ -812,7 +847,37 @@ export function useVsDetail({
       }
     }
 
+    function connectSse() {
+      if (isCleanedUp) return;
+      if (typeof window === "undefined" || typeof window.EventSource === "undefined") {
+        startPollingFallback();
+        return;
+      }
+
+      if (!inviteKey) {
+        openEventSource(null);
+        return;
+      }
+
+      void exchangeStreamToken().then((token) => {
+        if (isCleanedUp || document.visibilityState === "hidden") return;
+        if (!token) {
+          startPollingFallback();
+          return;
+        }
+        openEventSource(token);
+      });
+    }
+
     function disconnectSse() {
+      if (tokenAbortController) {
+        tokenAbortController.abort();
+        tokenAbortController = null;
+      }
+      if (reconnectTimeout) {
+        clearTimeout(reconnectTimeout);
+        reconnectTimeout = null;
+      }
       if (eventSource) {
         eventSource.close();
         eventSource = null;

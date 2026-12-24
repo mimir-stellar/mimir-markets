@@ -1,6 +1,7 @@
 import { StrKey } from "@stellar/stellar-sdk";
 
 export const INVITE_KEY_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+export const VS_STREAM_TOKEN_PATTERN = /^[A-Za-z0-9_-]{1,512}\.[A-Za-z0-9_-]{43}$/;
 
 export type ApiErrorShape = {
   error: {
@@ -98,6 +99,26 @@ export function parseInviteKey(value: string | null): string | null {
   }
 
   if (!INVITE_KEY_PATTERN.test(trimmed)) {
+    return null;
+  }
+
+  return trimmed;
+}
+
+/**
+ * Parse a short-lived VS event stream token from a query parameter.
+ *
+ * Returns `""` when absent/blank (public stream), the trimmed token when it
+ * matches the wire format (`<base64url>.<base64url-hmac>`), or `null` when
+ * malformed.
+ */
+export function parseStreamToken(value: string | null): string | null {
+  const trimmed = value?.trim() ?? "";
+  if (!trimmed) {
+    return "";
+  }
+
+  if (!VS_STREAM_TOKEN_PATTERN.test(trimmed)) {
     return null;
   }
 

@@ -50,3 +50,32 @@ export async function getVsIndexFingerprint(
 
   return null;
 }
+
+/**
+ * Returns true when the indexed or cached claim is known to be private.
+ * Keeps unauthenticated public streams from attaching to a private claim
+ * without first exchanging the invite key for a short-lived stream token.
+ */
+export async function isIndexedVsPrivate(claimId: number): Promise<boolean> {
+  if (isDbConfigured()) {
+    try {
+      const claim = await getClaimById(claimId);
+      if (claim) {
+        return claim.visibility === "private";
+      }
+    } catch {
+      // Fall through to cache check
+    }
+  }
+
+  try {
+    const cached = await getVSByIdFast(claimId);
+    if (cached) {
+      return Boolean(cached.is_private || cached.visibility === "private");
+    }
+  } catch {
+    // Ignore cache failure
+  }
+
+  return false;
+}
