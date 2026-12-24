@@ -10,6 +10,7 @@ import {
   parseInviteKey,
   parseNonNegativeIntegerParam,
   parsePositiveIntegerParam,
+  parseStreamToken,
 } from "../../lib/server/api-validation";
 
 test("parsePositiveIntegerParam accepts canonical positive integer ids", () => {
@@ -122,4 +123,24 @@ test("parseInviteKey rejects malformed invite values", () => {
   assert.equal(parseInviteKey("bad value"), null);
   assert.equal(parseInviteKey("slash/value"), null);
   assert.equal(parseInviteKey("*"), null);
+});
+
+test("parseStreamToken accepts blank and valid base64url.hmac tokens", () => {
+  const validMac = "A".repeat(43);
+  assert.equal(parseStreamToken(null), "");
+  assert.equal(parseStreamToken(""), "");
+  assert.equal(parseStreamToken("   "), "");
+  assert.equal(parseStreamToken(`eyJ2IjoxfQ.${validMac}`), `eyJ2IjoxfQ.${validMac}`);
+  assert.equal(parseStreamToken(`  abc_123-XYZ.${validMac}  `), `abc_123-XYZ.${validMac}`);
+});
+
+test("parseStreamToken rejects malformed stream tokens", () => {
+  const validMac = "A".repeat(43);
+  assert.equal(parseStreamToken("no-dot-at-all"), null);
+  assert.equal(parseStreamToken(`payload.${validMac}.extra`), null);
+  assert.equal(parseStreamToken("payload.short"), null);
+  assert.equal(parseStreamToken(`bad space.${validMac}`), null);
+  assert.equal(parseStreamToken(`bad/char.${validMac}`), null);
+  assert.equal(parseStreamToken(`.${validMac}`), null);
+  assert.equal(parseStreamToken(`${"a".repeat(513)}.${validMac}`), null);
 });

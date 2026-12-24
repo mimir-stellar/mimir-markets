@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  buildVsEventsUrl,
   detectVsIndexChange,
   hasVsChanged,
   formatSseComment,
@@ -248,4 +249,17 @@ test("client address: forwarded chain, real-ip fallback, shared unknown bucket",
     resolveClientAddress(headers({ "x-forwarded-for": "  , 10.0.0.1" })),
     "unknown"
   );
+});
+
+// ── Stream URL builder (no invite keys in query strings) ─────────────────────
+
+test("stream url: public streams omit query string; private streams carry only token", () => {
+  assert.equal(buildVsEventsUrl(42), "/api/vs/42/events");
+  assert.equal(buildVsEventsUrl(42, null), "/api/vs/42/events");
+  assert.equal(buildVsEventsUrl(42, "   "), "/api/vs/42/events");
+
+  const token = "eyJ2IjoxfQ.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+  const privateUrl = buildVsEventsUrl(42, token);
+  assert.equal(privateUrl, `/api/vs/42/events?token=${encodeURIComponent(token)}`);
+  assert.doesNotMatch(privateUrl, /[?&]invite=/i);
 });

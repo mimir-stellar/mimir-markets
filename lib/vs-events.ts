@@ -182,3 +182,16 @@ export function formatSseComment(comment: string): string {
 export function formatSseRetry(retryMs: number): string {
   return `retry: ${retryMs}\n\n`;
 }
+
+/**
+ * Builds the SSE stream URL for a VS detail page.
+ * Public streams use `/api/vs/<id>/events` with no query string.
+ * Private streams pass only a short-lived exchanged stream `token`, never an
+ * invite key.
+ */
+export function buildVsEventsUrl(vsId: number, streamToken?: string | null): string {
+  const trimmed = streamToken?.trim();
+  return trimmed
+    ? `/api/vs/${vsId}/events?token=${encodeURIComponent(trimmed)}`
+    : `/api/vs/${vsId}/events`;
+}
