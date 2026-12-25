@@ -248,7 +248,27 @@ impl MimirSquad {
     }
 
     /// Whether new market creation and deposits are currently paused.
+    ///
+    /// This is the canonical pause getter: generated clients and indexers
+    /// should prefer `is_paused`. The three aliases below exist only for
+    /// compatibility with clients generated against the older interface;
+    /// they read the same storage flag and always agree with `is_paused`.
     pub fn is_paused(env: Env) -> bool {
+        storage::is_paused(&env)
+    }
+
+    /// Compatibility alias of [`Self::is_paused`]; prefer `is_paused`.
+    pub fn get_paused(env: Env) -> bool {
+        storage::is_paused(&env)
+    }
+
+    /// Compatibility alias of [`Self::is_paused`]; prefer `is_paused`.
+    pub fn get_pause_status(env: Env) -> bool {
+        storage::is_paused(&env)
+    }
+
+    /// Compatibility alias of [`Self::is_paused`]; prefer `is_paused`.
+    pub fn get_paused_flag(env: Env) -> bool {
         storage::is_paused(&env)
     }
 
