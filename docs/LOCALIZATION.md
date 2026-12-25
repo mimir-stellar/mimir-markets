@@ -39,6 +39,17 @@ Mimir uses [next-intl](https://next-intl-docs.vercel.app) for locale-prefixed ro
 
 6. **Test the UI manually** by navigating to `/{locale}/` in dev (`npm run dev`).
 
+7. **Check the document language.** The root layout (`app/layout.tsx`) puts the
+   locale on `<html lang>` before the page is sent, through `resolveHtmlLang()`
+   in `lib/html-lang.ts` (the single-locale static / multi-locale request choice
+   lives in `documentLocale()` in that layout). Nothing needs editing in those
+   files for a new locale: with one registered locale the value is taken from
+   `i18n/routing.ts` (pages stay statically prerendered), and as soon as
+   `routing.locales` holds more than one entry it switches to the request
+   locale. `components/HtmlLang.tsx` keeps the attribute in sync when a user
+   switches locale without a full reload. `tests/node/html-lang.test.ts` pins
+   both halves.
+
 ---
 
 ## Funded-feature namespaces
