@@ -1481,5 +1481,8 @@
     "unsupported_decimals": "Este mercado requiere la escala de token esperada. Usa el activo configurado para que tu monto se lea correctamente.",
     "unsupported_token": "El token para el cual está configurado este mercado no puede aceptarse. Este mercado solo admite el activo configurado. Elige otro mercado.",
     "zero_stake": "El monto en juego debe ser mayor que cero."
+  },
+  "csvDownload": {
+    "downloadPerformance": "Descargar CSV de rendimiento"
   }
 }

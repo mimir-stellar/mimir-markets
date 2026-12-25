@@ -1481,5 +1481,8 @@
     "unsupported_decimals": "This market requires the expected token scale. Please use the configured asset so your amount is read correctly.",
     "unsupported_token": "The token this market is configured for cannot be accepted. This market only supports the configured asset. Choose another market.",
     "zero_stake": "Stake must be greater than zero."
+  },
+  "csvDownload": {
+    "downloadPerformance": "Download Performance CSV"
   }
 }
