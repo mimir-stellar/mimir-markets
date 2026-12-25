@@ -8,6 +8,31 @@ use crate::test_common::{Fixture, DEFAULT_DURATION, USDC};
 use crate::types::{Error, SIDE_A, SIDE_B};
 
 #[test]
+fn all_four_pause_getters_agree_with_set_paused() {
+    let f = Fixture::new();
+
+    // Default state: unpaused, and every getter agrees.
+    assert!(!f.client().is_paused());
+    assert!(!f.client().get_paused());
+    assert!(!f.client().get_pause_status());
+    assert!(!f.client().get_paused_flag());
+
+    // After pausing, all four getters report paused.
+    f.client().set_paused(&true);
+    assert!(f.client().is_paused());
+    assert!(f.client().get_paused());
+    assert!(f.client().get_pause_status());
+    assert!(f.client().get_paused_flag());
+
+    // After unpausing, all four getters report unpaused again.
+    f.client().set_paused(&false);
+    assert!(!f.client().is_paused());
+    assert!(!f.client().get_paused());
+    assert!(!f.client().get_pause_status());
+    assert!(!f.client().get_paused_flag());
+}
+
+#[test]
 fn set_paused_emits_pause_changed_event() {
     let f = Fixture::new();
     assert!(!f.client().is_paused());
