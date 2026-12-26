@@ -22,7 +22,8 @@ import {
   computeAgentPerformance, windowSinceMs,
   type AgentPerformance, type AgentTradeResult, type TimeWindow,
 } from "@/lib/agents/performance";
-import { getAgentTradeRows, listAgentRecords } from "@/lib/db";
+import type { AgentRecord } from "@/lib/agents/registry";
+import { getAgentRecord, getAgentTradeRows, listAgentRecords } from "@/lib/db";
 import { parseAddressParam } from "./api-validation";
 
 export type AgentTrack = "byoa" | "council" | "philosopher" | "core";
@@ -94,26 +95,68 @@ function personaAgents(): DirectoryAgent[] {
   return agents;
 }
 
+function toRegistryDirectoryAgent(record: AgentRecord): DirectoryAgent | null {
+  // A registry row is only usable if its operator wallet is a real Stellar
+  // address. The `/^0x…{40}$/` this replaced matched no strkey at all, so every
+  // registered BYOA agent was silently filtered out of the directory.
+  if (parseAddressParam(record.operatorWallet) === null) return null;
+  return {
+    id: record.agentId,
+    displayName: record.displayName || record.agentId,
+    emoji: "🤖",
+    description: record.description,
+    track: "byoa",
+    address: record.operatorWallet,
+    authorityLevel: record.authorityLevel,
+    capabilities: record.capabilities as string[],
+    status: record.status,
+    ownerWallet: record.ownerWallet,
+    createdAt: record.createdAt,
+  };
+}
+
 async function registryAgents(): Promise<DirectoryAgent[]> {
   const records = await listAgentRecords(200).catch(() => []);
   return records
-    // A registry row is only usable if its operator wallet is a real Stellar
-    // address. The `/^0x…{40}$/` this replaced matched no strkey at all, so every
-    // registered BYOA agent was silently filtered out of the directory.
-    .filter((record) => parseAddressParam(record.operatorWallet) !== null)
-    .map((record) => ({
-      id: record.agentId,
-      displayName: record.displayName || record.agentId,
-      emoji: "🤖",
-      description: record.description,
-      track: "byoa" as const,
-      address: record.operatorWallet,
-      authorityLevel: record.authorityLevel,
-      capabilities: record.capabilities as string[],
-      status: record.status,
-      ownerWallet: record.ownerWallet,
-      createdAt: record.createdAt,
-    }));
+    .map(toRegistryDirectoryAgent)
+    .filter((agent): agent is DirectoryAgent => agent !== null);
+}
+
+async function findRegistryAgent(id: string): Promise<DirectoryAgent | null> {
+  const record = await getAgentRecord(id).catch(() => null);
+  return record ? toRegistryDirectoryAgent(record) : null;
+}
+
+function findPersonaAgent(id: string): DirectoryAgent | null {
+  const philosopher = PHILOSOPHER_PERSONAS.find((persona) => persona.slug === id);
+  if (philosopher) {
+    const address = getCouncilAddress(philosopher.slug);
+    if (address) {
+      return {
+        id: philosopher.slug,
+        displayName: philosopher.displayName,
+        emoji: philosopher.emoji,
+        description: philosopher.bio,
+        track: "philosopher",
+        address,
+      };
+    }
+  }
+  const council = COUNCIL_PERSONAS.find((persona) => persona.slug === id);
+  if (council) {
+    const address = getCouncilAddress(council.slug);
+    if (address) {
+      return {
+        id: council.slug,
+        displayName: council.displayName,
+        emoji: council.emoji,
+        description: council.bio,
+        track: "council",
+        address,
+      };
+    }
+  }
+  return null;
 }
 
 /**
@@ -129,8 +172,15 @@ export async function listDirectoryAgents(): Promise<DirectoryAgent[]> {
   return [...byId.values()];
 }
 
+/**
+ * Single-agent lookup with the same precedence as `listDirectoryAgents()`:
+ * registry first, then core, then personas. Avoids scanning the full registry
+ * when only one agent is needed.
+ */
 export async function findDirectoryAgent(id: string): Promise<DirectoryAgent | null> {
-  return (await listDirectoryAgents()).find((agent) => agent.id === id) ?? null;
+  const registered = await findRegistryAgent(id);
+  if (registered) return registered;
+  return coreAgents().find((agent) => agent.id === id) ?? findPersonaAgent(id);
 }
 
 export interface AgentWithPerformance extends DirectoryAgent {

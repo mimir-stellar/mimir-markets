@@ -11,6 +11,23 @@ Every terminal review outcome is recorded with one of four decisions:
 - `superseded` — proposal was replaced by a newer proposal (`supersededByProposalId`).
 - `expired` — proposal passed its review deadline or signed request window without a decision.
 
+### Status and Default Reason-Code Mapping
+
+When no reason code is supplied, the decision uses the following stable default:
+
+| Decision | Default Reason Code |
+| --- | --- |
+| `accepted` | `REVIEW_APPROVED` |
+| `rejected` | `REVIEW_REJECTED` |
+| `superseded` | `SUPERSEDED_BY_NEWER_PROPOSAL` |
+| `expired` | `REVIEW_DEADLINE_EXPIRED` |
+
+Review statuses map to decisions as follows: `approved` becomes `accepted`;
+`rejected` and `dependency_failed` become `rejected`; `stale` becomes
+`expired`; and `cancelled` becomes `superseded` only when a
+`supersededByProposalId` is supplied, otherwise it becomes `rejected`.
+Non-terminal statuses and unrecognized values do not produce a decision.
+
 ## Stable Reason Codes
 
 | Reason Code | Typical Decision | Description |
@@ -36,8 +53,10 @@ Query parameters:
 - `proposalId` (optional) — filter by proposal ID.
 - `decision` (optional) — one of `accepted`, `rejected`, `superseded`, `expired`.
 - `reasonCode` (optional) — one of the stable reason codes above.
-- `limit` (optional, default `50`, clamped to `1..200`).
-- `offset` (optional, default `0`).
+- `limit` (optional, default `50`): canonical base-10 integer in `1..200`. Non-canonical values (fractional, exponent, leading zeros, whitespace) or out-of-range values return `400` (`invalid_request`) instead of clamping.
+- `offset` (optional, default `0`): canonical base-10 integer in `0..10000`. Non-canonical or out-of-range values return `400` (`invalid_request`).
+
+All error responses (`400`, `429`, `500`, `503`) use the standard `apiError` envelope (`{ error: { code, message, retryable, field? } }`) and never echo raw query parameter input. The endpoint enforces the `public_read` rate-limit tier.
 
 Response:
 

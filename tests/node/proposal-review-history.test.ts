@@ -11,6 +11,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { NextRequest } from "next/server";
+import {
+  defaultReasonCodeForDecision,
+  decisionForReviewStatus,
+  PROPOSAL_REVIEW_DECISIONS,
+  PROPOSAL_REVIEW_REASON_CODES,
+  toPublicProposalReviewHistoryEntry,
+  type ProposalReviewDecision,
+  type ProposalReviewHistoryRecord,
+  type ProposalReviewReasonCode,
+} from "../../lib/proposal-review-history";
 
 const CRON_SECRET = "test-cron-secret-0123456789abcdef";
 
@@ -53,6 +63,22 @@ function installFakePool(): void {
       };
       historyRows.push(row);
       return { rows: [row], rowCount: 1 };
+    }
+
+    // A live, in-review proposal, so the expiry gate (#984) lets the action through.
+    if (/FROM market_proposals WHERE proposal_id/i.test(trimmed)) {
+      const now = Date.now();
+      return {
+        rows: [{
+          proposal_id: String(args[0]),
+          created_at: now,
+          queued_at: now,
+          deadline: Math.floor(now / 1000) + 30 * 86_400,
+          review_status: "in_review",
+          reviewed_at: null,
+        }],
+        rowCount: 1,
+      };
     }
 
     if (trimmed.includes("FROM proposal_review_history")) {
@@ -118,6 +144,75 @@ function makeRequest(url: string, method = "GET", body?: unknown, bearer?: strin
 }
 
 installFakePool();
+
+test("maps every proposal review decision to its stable default reason code", () => {
+  const expected: ReadonlyArray<[ProposalReviewDecision, ProposalReviewReasonCode]> = [
+    ["accepted", "REVIEW_APPROVED"],
+    ["rejected", "REVIEW_REJECTED"],
+    ["superseded", "SUPERSEDED_BY_NEWER_PROPOSAL"],
+    ["expired", "REVIEW_DEADLINE_EXPIRED"],
+  ];
+
+  for (const [decision, reasonCode] of expected) {
+    assert.equal(defaultReasonCodeForDecision(decision), reasonCode);
+  }
+});
+
+test("maps every proposal review status and handles cancellation and unknown-status boundaries", () => {
+  const expected: ReadonlyArray<[string, ProposalReviewDecision | null]> = [
+    ["queued", null],
+    ["in_review", null],
+    ["approved", "accepted"],
+    ["rejected", "rejected"],
+    ["cancelled", "rejected"],
+    ["stale", "expired"],
+    ["dependency_failed", "rejected"],
+    ["unrecognized_status", null],
+  ];
+
+  for (const [status, decision] of expected) {
+    assert.equal(decisionForReviewStatus(status), decision);
+  }
+  assert.equal(decisionForReviewStatus("cancelled", { supersededByProposalId: "prop-new" }), "superseded");
+  assert.equal(decisionForReviewStatus("cancelled", { supersededByProposalId: null }), "rejected");
+});
+
+test("projects every decision and reason code without exposing private reviewer fields", () => {
+  for (const [decisionIndex, decision] of PROPOSAL_REVIEW_DECISIONS.entries()) {
+    for (const [reasonIndex, reasonCode] of PROPOSAL_REVIEW_REASON_CODES.entries()) {
+      const record: ProposalReviewHistoryRecord = {
+        id: decisionIndex * PROPOSAL_REVIEW_REASON_CODES.length + reasonIndex + 1,
+        proposalId: "prop-private-projection",
+        decision,
+        reasonCode,
+        recordedAt: 1_700_000_000_000,
+        supersededByProposalId: decision === "superseded" ? "prop-new" : null,
+        actorId: "S_PRIVATE_REVIEWER",
+        privateNote: "private reviewer note",
+      };
+      const entry = toPublicProposalReviewHistoryEntry(record);
+
+      assert.deepEqual(entry, {
+        id: record.id,
+        proposalId: record.proposalId,
+        decision,
+        reasonCode,
+        recordedAt: record.recordedAt,
+        supersededByProposalId: record.supersededByProposalId,
+      });
+      assert.deepEqual(Object.keys(entry), [
+        "id",
+        "proposalId",
+        "decision",
+        "reasonCode",
+        "recordedAt",
+        "supersededByProposalId",
+      ]);
+      assert.equal(JSON.stringify(entry).includes("S_PRIVATE_REVIEWER"), false);
+      assert.equal(JSON.stringify(entry).includes("private reviewer note"), false);
+    }
+  }
+});
 
 test("records accepted, rejected, superseded, and expired decisions via POST /api/proposals/review", async () => {
   reset();
@@ -297,16 +392,28 @@ test("GET /api/proposals/review/history supports filtering by decision, reasonCo
   assert.equal(byReasonBody.history[0].proposalId, "p-2");
 });
 
-test("rejects invalid decision and reasonCode parameters with 400", async () => {
+test("rejects invalid decision and reasonCode parameters with standard apiError without echoing raw input", async () => {
   reset();
   const { GET } = await import("../../app/api/proposals/review/history/route");
   const { POST } = await import("../../app/api/proposals/review/route");
 
-  const badDecision = await GET(makeRequest("http://localhost/api/proposals/review/history?decision=bogus"));
+  const badDecision = await GET(makeRequest("http://localhost/api/proposals/review/history?decision=bogus_raw_sentinel"));
   assert.equal(badDecision.status, 400);
+  const badDecisionText = await badDecision.text();
+  assert.equal(badDecisionText.includes("bogus_raw_sentinel"), false);
+  const badDecisionBody = JSON.parse(badDecisionText);
+  assert.equal(badDecisionBody.error.code, "invalid_request");
+  assert.equal(badDecisionBody.error.field, "decision");
+  assert.equal(badDecisionBody.error.retryable, false);
 
-  const badReason = await GET(makeRequest("http://localhost/api/proposals/review/history?reasonCode=NOT_A_CODE"));
+  const badReason = await GET(makeRequest("http://localhost/api/proposals/review/history?reasonCode=NOT_A_CODE_SENTINEL"));
   assert.equal(badReason.status, 400);
+  const badReasonText = await badReason.text();
+  assert.equal(badReasonText.includes("NOT_A_CODE_SENTINEL"), false);
+  const badReasonBody = JSON.parse(badReasonText);
+  assert.equal(badReasonBody.error.code, "invalid_request");
+  assert.equal(badReasonBody.error.field, "reasonCode");
+  assert.equal(badReasonBody.error.retryable, false);
 
   const badPostReason = await POST(
     makeRequest(
@@ -325,7 +432,50 @@ test("rejects invalid decision and reasonCode parameters with 400", async () => 
   assert.equal(badPostReason.status, 400);
 });
 
-test("handles DB errors without leaking internal details and returns 503 when unconfigured", async () => {
+test("rejects fractional, exponent, non-canonical, and out-of-range limit/offset parameters with standard apiError", async () => {
+  reset();
+  const { GET } = await import("../../app/api/proposals/review/history/route");
+
+  const invalidLimits = ["", "0", "-5", "1.5", "1e2", "01", "201", "10abc", "NaN", "Infinity"];
+  for (const raw of invalidLimits) {
+    const res = await GET(
+      makeRequest(`http://localhost/api/proposals/review/history?limit=${encodeURIComponent(raw)}`),
+    );
+    assert.equal(res.status, 400, `expected 400 for limit=${JSON.stringify(raw)}`);
+    const text = await res.text();
+    if (raw.length > 2) {
+      assert.equal(text.includes(raw), false, `must not echo raw limit=${raw}`);
+    }
+    const body = JSON.parse(text);
+    assert.equal(body.error.code, "invalid_request");
+    assert.equal(body.error.field, "limit");
+    assert.equal(body.error.retryable, false);
+  }
+
+  const invalidOffsets = ["", "-1", "0.5", "1e3", "01", "10001", "5xyz"];
+  for (const raw of invalidOffsets) {
+    const res = await GET(
+      makeRequest(`http://localhost/api/proposals/review/history?offset=${encodeURIComponent(raw)}`),
+    );
+    assert.equal(res.status, 400, `expected 400 for offset=${JSON.stringify(raw)}`);
+    const text = await res.text();
+    if (raw.length > 2) {
+      assert.equal(text.includes(raw), false, `must not echo raw offset=${raw}`);
+    }
+    const body = JSON.parse(text);
+    assert.equal(body.error.code, "invalid_request");
+    assert.equal(body.error.field, "offset");
+    assert.equal(body.error.retryable, false);
+  }
+
+  // Exact upper/lower valid boundaries must succeed
+  const okMin = await GET(makeRequest("http://localhost/api/proposals/review/history?limit=1&offset=0"));
+  assert.equal(okMin.status, 200);
+  const okMax = await GET(makeRequest("http://localhost/api/proposals/review/history?limit=200&offset=10000"));
+  assert.equal(okMax.status, 200);
+});
+
+test("handles DB errors without leaking internal details and returns standard apiError 503 when unconfigured", async () => {
   reset();
   const { GET } = await import("../../app/api/proposals/review/history/route");
 
@@ -334,9 +484,41 @@ test("handles DB errors without leaking internal details and returns 503 when un
   assert.equal(errRes.status, 500);
   const errText = await errRes.text();
   assert.equal(errText.includes("secret-host.internal"), false);
+  const errBody = JSON.parse(errText);
+  assert.equal(errBody.error.code, "internal_error");
+  assert.equal(errBody.error.retryable, true);
 
   forceDbError = false;
   delete process.env.DATABASE_URL;
   const unconfiguredRes = await GET(makeRequest("http://localhost/api/proposals/review/history"));
   assert.equal(unconfiguredRes.status, 503);
+  const unconfiguredBody = await unconfiguredRes.json();
+  assert.equal(unconfiguredBody.error.code, "upstream_unavailable");
+  assert.equal(unconfiguredBody.error.retryable, true);
+});
+
+test("enforces public_read rate limit with standard 429 apiError response", async () => {
+  reset();
+  const { GET } = await import("../../app/api/proposals/review/history/route");
+  const { DEFAULT_RULES } = await import("../../lib/api/rate-limit");
+
+  const ipLimit = DEFAULT_RULES.find((r) => r.dimension === "ip")?.limit ?? 60;
+  let rateLimitedRes: Response | null = null;
+
+  for (let i = 0; i <= ipLimit + 2; i += 1) {
+    const req = new Request("http://localhost/api/proposals/review/history?limit=1", {
+      method: "GET",
+      headers: { "x-forwarded-for": "198.51.100.77" },
+    }) as unknown as NextRequest;
+    const res = await GET(req);
+    if (res.status === 429) {
+      rateLimitedRes = res;
+      break;
+    }
+  }
+
+  assert.ok(rateLimitedRes, "expected public_read rate limit to trigger 429");
+  const body = await rateLimitedRes.json();
+  assert.equal(body.error.code, "rate_limited");
+  assert.equal(body.error.retryable, true);
 });

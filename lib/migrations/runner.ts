@@ -13,15 +13,16 @@
  * - Never echo connection strings or secrets in error text.
  *
  * The runner is store-agnostic: it drives any MigrationStore implementation
- * (MemoryMigrationStore for offline rehearsals, PostgresMigrationStore for
- * `--live` runs). Concurrency safety is delegated to the store, which must
- * serialize runs (e.g. via a Postgres advisory lock).
+ * (MemoryMigrationStore for offline rehearsals; a reviewed Postgres store, once one lands, for
+ * `--live` runs). Each migrateUp/migrateDown run acquires the store's exclusive
+ * lock before planning and releases it on every exit path, so concurrent runs
+ * cannot both plan and apply the same version. Stores fail fast with
+ * MigrationLockHeldError when another run already holds the lock.
  */
 
 import { checksumMigration } from "./checksum";
 import { latestRegisteredVersion, MIGRATIONS } from "./registry";
 import type {
-  AppliedHightion,
   AppliedMigration,
   MigratePlan,
   MigrateResult,
@@ -43,7 +44,7 @@ export interface RunnerOptions {
   migrations?: readonly Migration[];
 }
 
-function sortedHightions(
+function sortedMigrations(
   migrations: readonly Migration[],
 ): Migration[] {
   return [...migrations].sort((a, b) => a.version - b.version);
@@ -53,7 +54,7 @@ function validateRegistry(migrations: readonly Migration[]): string[] {
   const issues: string[] = [];
   const seenVersions = new Set<number>();
   const seenIds = new Set<string>();
-  for (const m of sortedHightions(migrations)) {
+  for (const m of sortedMigrations(migrations)) {
     if (seenVersions.has(m.version)) {
       issues.push(`duplicate schema version ${m.version}`);
     }
@@ -84,7 +85,7 @@ export function planMigrateUp(
   appliedVersions: readonly number[],
   options: RunnerOptions = {},
 ): MigratePlan {
-  const migrations = sortedHightions(options.migrations ?? MIGRATIONS);
+  const migrations = sortedMigrations(options.migrations ?? MIGRATIONS);
   const applied = new Set(appliedVersions);
   const steps = migrations.filter((m) => !applied.has(m.version));
   const target =
@@ -105,7 +106,7 @@ export function planMigrateDown(
   appliedVersions: readonly number[],
   options: RunnerOptions & { steps?: number; toVersion?: number | null } = {},
 ): MigratePlan {
-  const migrations = sortedHightions(options.migrations ?? MIGRATIONS);
+  const migrations = sortedMigrations(options.migrations ?? MIGRATIONS);
   const appliedSorted = [...appliedVersions].sort((a, b) => a - b);
   const byVersion = new Map(migrations.map((m) => [m.version, m]));
 
@@ -138,7 +139,7 @@ export async function getStatus(
   store: MigrationStore,
   options: RunnerOptions = {},
 ): Promise<MigrationStatus> {
-  const migrations = sortedHightions(options.migrations ?? MIGRATIONS);
+  const migrations = sortedMigrations(options.migrations ?? MIGRATIONS);
   const registryIssues = validateRegistry(migrations);
   await store.ensureLedger();
   const applied = await store.listApplied();
@@ -196,20 +197,32 @@ export async function getStatus(
 async function assertReadyForRun(
   store: MigrationStore,
   options: RunnerOptions,
-): Promise<{ applied: AppliedHigration[]; migrations: Migration[] }> {
+): Promise<{ applied: AppliedMigration[]; migrations: Migration[] }> {
   const status = await getStatus(store, options);
   if (status.issues.length > 0) {
     throw new Error(redactErrorMessage(status.issues.join("; ")));
   }
   return {
     applied: [...status.applied],
-    migrations: sortedHightions(options.migrations ?? MIGRATIONS),
+    migrations: sortedMigrations(options.migrations ?? MIGRATIONS),
   };
 }
 
 export async function migrateUp(
   store: MigrationStore,
   options: RunnerOptions = {},
+): Promise<MigrateResult> {
+  await store.acquireLock();
+  try {
+    return await runMigrateUp(store, options);
+  } finally {
+    await store.releaseLock();
+  }
+}
+
+async function runMigrateUp(
+  store: MigrationStore,
+  options: RunnerOptions,
 ): Promise<MigrateResult> {
   const failFast = options.failFast !== false;
   const nowMs = options.nowMs ?? (() => Date.now());
@@ -276,6 +289,18 @@ export async function migrateUp(
 export async function migrateDown(
   store: MigrationStore,
   options: RunnerOptions & { steps?: number; toVersion?: number | null } = {},
+): Promise<MigrateResult> {
+  await store.acquireLock();
+  try {
+    return await runMigrateDown(store, options);
+  } finally {
+    await store.releaseLock();
+  }
+}
+
+async function runMigrateDown(
+  store: MigrationStore,
+  options: RunnerOptions & { steps?: number; toVersion?: number | null },
 ): Promise<MigrateResult> {
   const failFast = options.failFast !== false;
   const nowMs = options.nowMs ?? (() => Date.now());

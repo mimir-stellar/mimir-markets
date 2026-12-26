@@ -226,6 +226,18 @@ async function poll(): Promise<void> {
     }
     throw err;
   }
+
+  // Reputation is a projection over the settlements just reconciled. It is
+  // display-only, so a failure here must never redden the sync pass that keeps
+  // the market index fresh — the next poll recomputes from the same rows.
+  try {
+    const reputation = await reconcileAgentReputations();
+    console.log(
+      `[sync]    reputation: ${reputation.scanned} agent(s) scanned, ${reputation.updated} updated`,
+    );
+  } catch (err) {
+    console.warn("[sync] reputation reconcile failed (observational — will retry next poll):", err);
+  }
 }
 
 async function main(): Promise<void> {

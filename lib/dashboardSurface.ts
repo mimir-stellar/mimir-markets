@@ -186,8 +186,15 @@ function normalizePage(page: number): number {
 /**
  * Resolves a pagination input into a normalized and deterministic result.
  *
- * The reported failure is the most relevant reason for the UI: an invalid
- * value is considered invalid even though it normalizes to a safe value.
+ * - A page that is not a positive integer resolves to 1.
+ * - A page size that is not a finite integer resolves to the default page size.
+ * - A page size below `minPageSize` clamps to `minPageSize`; a page size above
+ *   `maxPageSize` clamps to `maxPageSize`.
+ * - `offset` is computed from the normalized page and page size.
+ * - `failure` is `invalid-page` when the page is invalid, otherwise
+ *   `invalid-page-size` when the page size is out of contract, otherwise `none`.
+ *   The reported failure is the most relevant reason for the UI: an invalid
+ *   value is considered invalid even though it normalizes to a safe value.
  */
 export function resolveDashboardPaginationInput(
   input: DashboardPaginationInput,
@@ -215,7 +222,13 @@ export function resolveDashboardPaginationInput(
   };
 }
 
-/** Builds pagination metadata from total items. */
+/**
+ * Builds pagination metadata from total items.
+ *
+ * Non-integer or non-positive totals resolve to 0 items and 0 pages. The page
+ * size follows `resolveDashboardPaginationInput` bounds, and the page clamps
+ * to `[1, totalPages]` (or 1 when there are no pages).
+ */
 export function buildDashboardPaginationMeta(
   totalItems: number,
   page: number,
@@ -296,7 +309,13 @@ export function buildDashboardPaginationState(params: {
   };
 }
 
-/** Safely slices a page of positions without mutating the source. */
+/**
+ * Safely slices a page of positions without mutating the source.
+ *
+ * Invalid inputs are normalized through `resolveDashboardPaginationInput`, and
+ * pages past the end clamp to the last partial page. An empty list returns no
+ * items and `totalPages: 0`.
+ */
 export function paginateDashboardPositions<T>(
   items: readonly T[],
   page: number,

@@ -17,6 +17,7 @@ import test from "node:test";
 
 import {
   MemoryMigrationStore,
+  MigrationLockHeldError,
   MIGRATIONS,
   checksumMigration,
   getStatus,
@@ -27,12 +28,51 @@ import {
   redactErrorMessage,
   appearsToContainSecret,
   type Migration,
+  type MigrationStatement,
 } from "../../lib/migrations";
 
 const FIXED_NOW = 1_700_000_000_000;
 
 function runnerOpts() {
   return { nowMs: () => FIXED_NOW };
+}
+
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+/** Pauses the first transaction so tests can start a genuinely overlapping run. */
+class PausingMigrationStore extends MemoryMigrationStore {
+  private pauseArmed = false;
+  private readonly entered = deferred();
+  private readonly resumeGate = deferred();
+
+  armPause(): void {
+    this.pauseArmed = true;
+  }
+
+  waitUntilPaused(): Promise<void> {
+    return this.entered.promise;
+  }
+
+  resume(): void {
+    this.resumeGate.resolve();
+  }
+
+  override async runInTransaction(
+    statements: readonly MigrationStatement[],
+  ): Promise<void> {
+    if (this.pauseArmed) {
+      this.pauseArmed = false;
+      this.entered.resolve();
+      await this.resumeGate.promise;
+    }
+    return super.runInTransaction(statements);
+  }
 }
 
 test("registry: versions are unique and monotonic starting at 1", () => {
@@ -208,4 +248,122 @@ test("status: clean fixture reports pending then applied after up", async () => 
   assert.equal(after.headVersion, Math.max(...MIGRATIONS.map((m) => m.version)));
   assert.equal(after.checksumsOk, true);
   assert.equal(after.issues.length, 0);
+});
+
+test("lock: acquireLock fails fast while held and succeeds after release", async () => {
+  const store = new MemoryMigrationStore();
+  await store.acquireLock();
+  await assert.rejects(
+    () => store.acquireLock(),
+    (err: unknown) => {
+      assert.ok(err instanceof MigrationLockHeldError);
+      assert.match(err.message, /already held/i);
+      return true;
+    },
+  );
+  await store.releaseLock();
+  await store.releaseLock();
+  await store.acquireLock();
+  await store.releaseLock();
+});
+
+test("lock: overlapping migrateUp runs apply once; second fails fast", async () => {
+  const store = new PausingMigrationStore();
+  store.armPause();
+  const first = migrateUp(store, runnerOpts());
+  await store.waitUntilPaused();
+
+  const second = migrateUp(store, runnerOpts());
+  await assert.rejects(second, (err: unknown) => {
+    assert.ok(err instanceof MigrationLockHeldError);
+    assert.match(err.message, /already held/i);
+    return true;
+  });
+
+  store.resume();
+  const firstResult = await first;
+  assert.equal(firstResult.ok, true);
+  assert.deepEqual(
+    firstResult.appliedVersions,
+    MIGRATIONS.map((m) => m.version),
+  );
+  const expectedStatements = MIGRATIONS.reduce(
+    (count, migration) => count + migration.up.length,
+    0,
+  );
+  assert.equal(store.executed.length, expectedStatements);
+});
+
+test("lock: overlapping migrateDown runs reject the second runner", async () => {
+  const store = new PausingMigrationStore();
+  const up = await migrateUp(store, runnerOpts());
+  assert.equal(up.ok, true);
+
+  store.armPause();
+  const firstDown = migrateDown(store, { ...runnerOpts(), steps: 1 });
+  await store.waitUntilPaused();
+  await assert.rejects(
+    migrateDown(store, { ...runnerOpts(), steps: 1 }),
+    (err: unknown) => {
+      assert.ok(err instanceof MigrationLockHeldError);
+      assert.match(err.message, /already held/i);
+      return true;
+    },
+  );
+
+  store.resume();
+  const down = await firstDown;
+  assert.equal(down.ok, true);
+  assert.deepEqual(down.appliedVersions, [1, 2]);
+});
+
+test("lock: migrateUp releases the lock after a failed step so retry can run", async () => {
+  const store = new MemoryMigrationStore();
+  store.setFailNextTransaction(true);
+  const failed = await migrateUp(store, runnerOpts());
+  assert.equal(failed.ok, false);
+
+  const retried = await migrateUp(store, runnerOpts());
+  assert.equal(retried.ok, true);
+  assert.deepEqual(
+    retried.appliedVersions,
+    MIGRATIONS.map((m) => m.version),
+  );
+});
+
+test("lock: migrateUp releases the lock when planning throws", async () => {
+  const v3 = MIGRATIONS.find((m) => m.version === 3)!;
+  const store = new MemoryMigrationStore({
+    seedApplied: [
+      {
+        migrationId: v3.id,
+        schemaVersion: 3,
+        checksum: "0".repeat(64),
+        appliedAt: FIXED_NOW,
+      },
+    ],
+  });
+  await assert.rejects(
+    () => migrateUp(store, runnerOpts()),
+    /checksum mismatch/,
+  );
+
+  await store.acquireLock();
+  await store.releaseLock();
+});
+
+test("lock: migrateDown releases the lock after a blocked down", async () => {
+  const store = new MemoryMigrationStore();
+  await migrateUp(store, runnerOpts());
+  await migrateDown(store, { ...runnerOpts(), steps: 1 });
+  const blocked = await migrateDown(store, { ...runnerOpts(), steps: 1 });
+  assert.equal(blocked.ok, false);
+
+  const forced = await migrateDown(store, {
+    ...runnerOpts(),
+    steps: 1,
+    forceDestructive: true,
+  });
+  assert.equal(forced.ok, true);
+  assert.deepEqual(forced.appliedVersions, [1]);
 });

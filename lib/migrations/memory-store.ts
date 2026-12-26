@@ -3,7 +3,8 @@
  *
  * No network, no filesystem, no secrets. Statements are recorded so tests can
  * assert exact up/down SQL, and a minimal SQL simulator handles the ledger
- * plus CREATE/DROP TABLE for the release-migration example.
+ * plus CREATE/DROP TABLE for the release-migration example. Exposes the
+ * exclusive run lock and fails fast when another run already holds it.
  */
 
 import type {
@@ -11,7 +12,7 @@ import type {
   MigrationStatement,
   MigrationStore,
 } from "./types";
-import { redactErrorMessage } from "./types";
+import { MigrationLockHeldError, redactErrorMessage } from "./types";
 
 export interface MemoryStoreOptions {
   /** Seed the ledger with already-applied rows (simulates a deployed env). */
@@ -28,6 +29,7 @@ export class MemoryMigrationStore implements MigrationStore {
   private readonly tables = new Set<string>();
   /** Append-only log of every statement that entered a transaction. */
   readonly executed: MigrationStatement[] = [];
+  private lockHeld = false;
   private failNextTransaction: boolean;
 
   constructor(options: MemoryStoreOptions = {}) {
@@ -52,6 +54,15 @@ export class MemoryMigrationStore implements MigrationStore {
 
   async ensureLedger(): Promise<void> {
     this.tables.add("schema_migrations");
+  }
+
+  async acquireLock(): Promise<void> {
+    if (this.lockHeld) throw new MigrationLockHeldError();
+    this.lockHeld = true;
+  }
+
+  async releaseLock(): Promise<void> {
+    this.lockHeld = false;
   }
 
   async listApplied(): Promise<AppliedMigration[]> {

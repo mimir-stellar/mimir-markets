@@ -46,6 +46,11 @@ All of the above default to `--fixture` (in-memory). They exit `0` on success
 and `1 ` on checksum / step failure. Nothing reads `DATABASE_URL` in fixture
 mode.
 
+Each `migrate up` or `migrate down` run takes the store's exclusive lock
+(`acquireLock`) before planning and releases it (`releaseLock`) on success and
+on failure. If another run already holds the lock, the new run fails fast with
+`MigrationLockHeldError` instead of planning or applying anything.
+
 ## Migration rehearsal report (synthetic snapshots)
 
 The rehearsal gate ties the reversible migration chain to a synthetic
@@ -98,9 +103,8 @@ always wins if both flags are present.
   `id`, `checksum`, `applied_at`).
 - Computes checksums via `lib/migrations/checksum.ts` and compares them to
   the ledger before applying anything.
-- Takes a session-level advisory lock (`ha...` key derived from the ledger
-  table name) for the duration of a run, so concurrent runners block instead of
-  interleaving.
+- Takes an exclusive lock for the duration of a run; a concurrent runner
+  fails fast with `MigrationLockHeldError` instead of interleaving.
 - Runs each migration in its own transaction and writes the ledger row in the
   same transaction, so a mid-migration error leaves the prior state intact.
 
@@ -159,12 +163,16 @@ chain events, so a preview never treats indexed rows as the source of truth.
 ```
 registry (lib/migrations/registry.ts)
     ↓
+MigrationStore.acquireLock (exclusive; fails fast if already held)
+    ↓
 runner plan (up ascending / down descending)
     ↓
 MigrationStore transaction (MemoryMigrationStore in fixture mode,
                                PostgresMigrationStore in live mode)
     ↓
 schema_migrations ledger row written or removed
+    ↓
+MigrationStore.releaseLock (on success and on failure)
 ```
 
 | Version | Id | Reversible? | Role |
@@ -199,7 +207,7 @@ environment — add a new version instead. Checksum mismatches fail closed.
 | Checksum mismatch vs ledger | Status + migrate refuse |
 | Down on irreversible without flag | Step fails with actionable message |
 | Transaction error mid-up | Ledger row not recorded; prior state kept |
-| Concurrent runners | Second runner blocks on the advisory lock |
+| Concurrent runners | Second runner fails fast with `MigrationLockHeldError`; lock always released on success or failure |
 | Secrets in error text | Redacted before surfacing |
 
 ---

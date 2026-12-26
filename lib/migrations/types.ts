@@ -112,6 +112,16 @@ export interface MigrationStatus {
   issues: readonly string[];
 }
 
+/** Thrown when another migration run already holds the store's exclusive lock. */
+export class MigrationLockHeldError extends Error {
+  constructor() {
+    super(
+      "Migration lock is already held by another run; wait for it to finish and retry.",
+    );
+    this.name = "MigrationLockHeldError";
+  }
+}
+
 /**
  * Persistence port for the runner. Implementations must be free of secret
  * leakage in thrown errors (redact connection strings / passwords).
@@ -119,6 +129,17 @@ export interface MigrationStatus {
 export interface MigrationStore {
   /** Ensure the ledger table exists (idempotent). */
   ensureLedger(): Promise<void>;
+  /**
+   * Acquire the exclusive lock for one migration run. Must fail fast by
+   * rejecting with {@link MigrationLockHeldError} when another run already
+   * holds it; never wait or block. Always pair with {@link releaseLock}.
+   */
+  acquireLock(): Promise<void>;
+  /**
+   * Release the exclusive run lock acquired by {@link acquireLock}. Safe to
+   * call when no lock is held.
+   */
+  releaseLock(): Promise<void>;
   listApplied(): Promise<AppliedMigration[]>;
   recordApplied(row: AppliedMigration): Promise<void>;
   removeApplied(schemaVersion: number): Promise<void>;

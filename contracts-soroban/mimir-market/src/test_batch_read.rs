@@ -13,8 +13,6 @@
 //!                duplicate ids return consistent values
 //! withdrawable – order mirrors input, unknown addresses return 0, over-sized
 //!                input is rejected before any storage read
-//! limits       – `get_contract_limits` returns a bounded, versioned response
-//!                exposing MAX_BATCH_SIZE, so clients need not probe failures
 
 extern crate std;
 
@@ -102,7 +100,7 @@ fn contract_limits_is_read_only() {
         f.escrow_balance(),
         "reading limits must not touch escrow"
     );
-    assert!(f.client().try_get_claim(&claim_ids[0]).is_ok());
+    let _ = f.client().get_claim(&claim_ids[0]);
 }
 
 // ── positive ──────────────────────────────────────────────────────────────────
@@ -421,6 +419,7 @@ fn batch_includes_mixed_states() {
 
     let ids = sdk_ids(&f, &[id_open, id_active, id_resolved]);
     let batch = f.client().get_claims_batch(&ids);
+
     assert_eq!(batch.len(), 3);
     assert_eq!(
         batch.get(0).unwrap().unwrap().state,
@@ -534,13 +533,13 @@ fn withdrawable_batch_output_order_mirrors_input() {
 
     // Park distinct balances on each address.
     f.env.as_contract(&f.contract_id, || {
-        crate::storage::add_withdrawable(&f.env, &a, 1 * USDC);
+        crate::storage::add_withdrawable(&f.env, &a, 1 * USDC).unwrap();
     });
     f.env.as_contract(&f.contract_id, || {
-        crate::storage::add_withdrawable(&f.env, &b, 2 * USDC);
+        crate::storage::add_withdrawable(&f.env, &b, 2 * USDC).unwrap();
     });
     f.env.as_contract(&f.contract_id, || {
-        crate::storage::add_withdrawable(&f.env, &c, 3 * USDC);
+        crate::storage::add_withdrawable(&f.env, &c, 3 * USDC).unwrap();
     });
 
     let addrs = sdk_addrs(&f, &[c.clone(), a.clone(), b.clone()]);
@@ -559,7 +558,7 @@ fn withdrawable_batch_unknown_addresses_return_zero() {
     let unknown = f.user(10 * USDC);
 
     f.env.as_contract(&f.contract_id, || {
-        crate::storage::add_withdrawable(&f.env, &known, 5 * USDC);
+        crate::storage::add_withdrawable(&f.env, &known, 5 * USDC).unwrap();
     });
 
     let addrs = sdk_addrs(&f, &[unknown.clone(), known.clone(), unknown.clone()]);
@@ -626,10 +625,10 @@ fn withdrawable_batch_matches_individual_get_withdrawable() {
     let c = f.user(10 * USDC);
 
     f.env.as_contract(&f.contract_id, || {
-        crate::storage::add_withdrawable(&f.env, &a, 7 * USDC);
+        crate::storage::add_withdrawable(&f.env, &a, 7 * USDC).unwrap();
     });
     f.env.as_contract(&f.contract_id, || {
-        crate::storage::add_withdrawable(&f.env, &c, 11 * USDC);
+        crate::storage::add_withdrawable(&f.env, &c, 11 * USDC).unwrap();
     });
 
     let addrs = sdk_addrs(&f, &[a.clone(), b.clone(), c.clone()]);
