@@ -26,8 +26,8 @@ import path from "node:path";
 import { getMarketContractId, getStellarRpcUrl } from "../../lib/stellar";
 import { reportingPoll, runWorkerLoop } from "../../lib/ops/heartbeat";
 import { resolvePollJitterMs } from "../../lib/ops/poll-jitter";
-import { reconcileSettlements, type SettlementSyncResult } from "../../lib/server/settlement-index";
-import { reconcileVsIndex } from "../../lib/server/vs-index";
+import { reconcileSettlements } from "../../lib/server/settlement-index";
+import { readEnvNumber } from "../../lib/config/env-number";
 import { reconcileAgentReputations } from "../../lib/agents/reputation";
 import {
   BackoffError,
@@ -38,11 +38,50 @@ import {
   withBackoff,
 } from "../../lib/ops/backoff-policies";
 
-// Default 5m: the health probe warns when the index is over 300s stale, so a
-// slower cadence would report a working sync as degraded.
-const POLL_INTERVAL_MS = Number(process.env.SYNC_POLL_INTERVAL_MS ?? "300000");
+// ── Config ────────────────────────────────────────────────────────────────────
+// Parse and validate all numeric settings up front so a malformed value stops
+// the worker at boot instead of silently disabling loops/caps with NaN.
+const POLL_INTERVAL_RESULT = readEnvNumber(process.env, "SYNC_POLL_INTERVAL_MS", {
+  default: 300_000,
+  min: 1,
+  integer: true,
+});
+const MAX_SETTLEMENT_PASSES_RESULT = readEnvNumber(process.env, "SYNC_MAX_SETTLEMENT_PASSES", {
+  default: 10,
+  min: 1,
+  integer: true,
+});
+
+const syncEnvErrors = [POLL_INTERVAL_RESULT, MAX_SETTLEMENT_PASSES_RESULT]
+  .filter((r) => !r.ok)
+  .map((r) => (r as { ok: false; error: string }).error);
+
+// Optional time budget: unset means no budget (undefined).
+const timeBudgetRaw = process.env.SYNC_SETTLEMENT_TIME_BUDGET_MS;
+let ENV_TIME_BUDGET_MS: number | undefined;
+if (timeBudgetRaw !== undefined && timeBudgetRaw.trim() !== "") {
+  const timeBudgetResult = readEnvNumber(process.env, "SYNC_SETTLEMENT_TIME_BUDGET_MS", {
+    default: 0,
+    min: 1,
+    integer: true,
+  });
+  if (!timeBudgetResult.ok) {
+    syncEnvErrors.push((timeBudgetResult as { ok: false; error: string }).error);
+  } else {
+    ENV_TIME_BUDGET_MS = (timeBudgetResult as { ok: true; value: number }).value;
+  }
+}
+
+if (syncEnvErrors.length > 0) {
+  console.error("[sync] Invalid configuration:");
+  for (const error of syncEnvErrors) console.error(`  - ${error}`);
+  process.exit(1);
+}
+
+const POLL_INTERVAL_MS = (POLL_INTERVAL_RESULT as { ok: true; value: number }).value;
 // ± around each cycle; unset = 10% of the interval, 0 = fixed scheduling.
 const POLL_JITTER_MS = resolvePollJitterMs(POLL_INTERVAL_MS, process.env.SYNC_POLL_JITTER_MS);
+const CONFIGURED_MAX_SETTLEMENT_PASSES = (MAX_SETTLEMENT_PASSES_RESULT as { ok: true; value: number }).value;
 
 export interface SettlementDrainSummary {
   passes: number;
@@ -74,15 +113,13 @@ export async function drainSettlements(
   reconciler: () => Promise<SettlementSyncResult | null | undefined>,
   options?: DrainSettlementsOptions,
 ): Promise<SettlementDrainSummary | null> {
-  const configuredMax = Number(process.env.SYNC_MAX_SETTLEMENT_PASSES ?? "10");
+  const configuredMax = CONFIGURED_MAX_SETTLEMENT_PASSES;
   const maxPasses =
     options?.maxPasses ??
     (Number.isFinite(configuredMax) && configuredMax > 0 ? Math.floor(configuredMax) : 10);
   const timeBudgetMs =
     options?.timeBudgetMs ??
-    (process.env.SYNC_SETTLEMENT_TIME_BUDGET_MS
-      ? Number(process.env.SYNC_SETTLEMENT_TIME_BUDGET_MS)
-      : undefined);
+    ENV_TIME_BUDGET_MS;
   const now = options?.now ?? (() => Date.now());
   const log = options?.log ?? console.log;
 
