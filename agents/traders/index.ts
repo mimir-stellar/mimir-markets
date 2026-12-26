@@ -57,7 +57,7 @@ import { resolvePollJitterMs } from "../../lib/ops/poll-jitter";
 import { AUTHORITY_LEVELS, defaultLimits, REGISTRY_SCHEMA_VERSION, type AgentRecord } from "../../lib/agents/registry";
 import { loadAgent, saveAgent } from "../../lib/agents/store";
 import { getClaimsByFilter, getChallengersByClaimId } from "../../lib/db";
-import { TRADER_PERSONAS, isTraderVerdict, shouldStake, type TraderPersona, type TraderVerdict } from "./personas";
+import { readEnvNumber } from "../../lib/config/env-number";
 import {
   FileSignalConsumptionStore,
   buildSignalIdentity,
@@ -66,11 +66,39 @@ import {
   type SignalConsumptionStore,
 } from "./policy";
 
-const POLL_INTERVAL_MS = Number(process.env.TRADER_POLL_INTERVAL_MS ?? "900000");
+// ── Config ────────────────────────────────────────────────────────────────────
+// Parse and validate all numeric settings up front so a malformed value stops
+// the worker at boot instead of silently disabling loops/caps with NaN.
+const POLL_INTERVAL_RESULT = readEnvNumber(process.env, "TRADER_POLL_INTERVAL_MS", {
+  default: 900_000,
+  min: 1,
+  integer: true,
+});
+const MAX_STAKES_RESULT = readEnvNumber(process.env, "TRADER_MAX_STAKES_PER_CYCLE", {
+  default: 1,
+  min: 1,
+  integer: true,
+});
+const MAX_PAID_READS_RESULT = readEnvNumber(process.env, "TRADER_MAX_PAID_READS_PER_CYCLE", {
+  default: 3,
+  min: 0,
+  integer: true,
+});
+
+const traderEnvErrors = [POLL_INTERVAL_RESULT, MAX_STAKES_RESULT, MAX_PAID_READS_RESULT]
+  .filter((r) => !r.ok)
+  .map((r) => (r as { ok: false; error: string }).error);
+if (traderEnvErrors.length > 0) {
+  console.error("[traders] Invalid configuration:");
+  for (const error of traderEnvErrors) console.error(`  - ${error}`);
+  process.exit(1);
+}
+
+const POLL_INTERVAL_MS = (POLL_INTERVAL_RESULT as { ok: true; value: number }).value;
 // ± around each cycle; unset = 10% of the interval, 0 = fixed scheduling.
 const POLL_JITTER_MS = resolvePollJitterMs(POLL_INTERVAL_MS, process.env.TRADER_POLL_JITTER_MS);
-const MAX_STAKES_PER_CYCLE = Number(process.env.TRADER_MAX_STAKES_PER_CYCLE ?? "1");
-const MAX_PAID_READS_PER_CYCLE = Number(process.env.TRADER_MAX_PAID_READS_PER_CYCLE ?? "3");
+const MAX_STAKES_PER_CYCLE = (MAX_STAKES_RESULT as { ok: true; value: number }).value;
+const MAX_PAID_READS_PER_CYCLE = (MAX_PAID_READS_RESULT as { ok: true; value: number }).value;
 const DRY_RUN = process.env.TRADER_DRY_RUN === "1";
 const TRADER_STATE_DIR = path.resolve(process.env.TRADER_STATE_DIR?.trim() || ".mimir/traders");
 
