@@ -62,3 +62,5 @@ mod test_instance_ttl;
 mod test_pause;
 #[cfg(test)]
 mod test_reconciliation_fixture;
+#[cfg(test)]
+mod test_schema_version;

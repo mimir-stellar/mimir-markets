@@ -202,7 +202,8 @@ impl MimirSquad {
         storage::oracle(&env)
     }
 
-    /// Storage schema version for indexers.
+    /// Storage schema version that indexers must use to interpret this
+    /// contract's persistent state.
     pub fn get_schema_version(_env: Env) -> u32 {
         SCHEMA_VERSION
     }
@@ -216,10 +217,11 @@ impl MimirSquad {
         }
     }
 
-    /// Returns `Ok(())` only when `required` is a supported schema version;
-    /// any other interpretation is rejected with `UnsupportedSchemaVersion`.
+    /// Returns `Ok(())` only when `required` matches this contract's storage
+    /// schema version; any other interpretation is rejected with
+    /// `UnsupportedSchemaVersion`.
     pub fn require_schema_version(_env: Env, required: u32) -> Result<(), Error> {
-        if (MIN_SUPPORTED_SCHEMA_VERSION..=SCHEMA_VERSION).contains(&required) {
+        if required == SCHEMA_VERSION {
             Ok(())
         } else {
             Err(Error::UnsupportedSchemaVersion)
